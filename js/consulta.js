@@ -11,7 +11,7 @@ import { observarCatalogo, buscarPorUPC } from './productos.js';
 import { coincideBusqueda } from './esquema.js';
 import { normalizarUPC, tipoDeCodigo } from './upca.js';
 import { formatearPrecio, indicadorFiscal } from './precios.js';
-import { interpretarCodigoBalanza } from './ticket.js';
+import { interpretarCodigoBalanza, precioPorLibra } from './ticket.js';
 import { camaraDisponible, abrirEscaner, mensajeCamara, confirmarLectura } from './escaner.js';
 import { h } from './dom.js';
 import { t, numero } from './idioma.js';
@@ -136,7 +136,7 @@ function buscarTexto(texto) {
   return lista.sort((a, b) => (a.activo === false) - (b.activo === false) || String(a.nombre).localeCompare(String(b.nombre), 'es')).slice(0, MAXIMO_RESULTADOS);
 }
 
-const precioDe = (p) => (p.unidadVenta === 'peso' ? `${formatearPrecio(p.precioPorKgCentavos ?? 0)}/kg` : formatearPrecio(p.precioCentavos ?? 0));
+const precioDe = (p) => (p.unidadVenta === 'peso' ? `${formatearPrecio(precioPorLibra(p) ?? 0)}/lb` : formatearPrecio(p.precioCentavos ?? 0));
 
 function pintarResultados() {
   const texto = $('buscar').value.trim();
@@ -153,8 +153,8 @@ function mostrarProducto(p, { desplazar = true } = {}) {
   const porPeso = p.unidadVenta === 'peso';
   $('t-nombre').textContent = [p.marca, p.nombre].filter(Boolean).join(' ');
   $('t-sub').textContent = [p.presentacion, p.descriptor].filter(Boolean).join(' · ') || ' ';
-  $('t-precio').textContent = formatearPrecio((porPeso ? p.precioPorKgCentavos : p.precioCentavos) ?? 0);
-  $('t-unidad').textContent = porPeso ? t('por kg') : t('c/u');
+  $('t-precio').textContent = formatearPrecio((porPeso ? precioPorLibra(p) : p.precioCentavos) ?? 0);
+  $('t-unidad').textContent = porPeso ? t('por lb') : t('c/u');
   $('t-fiscal').textContent = p.claseFiscal === 'gravado' ? `${indicadorFiscal(p.claseFiscal)} · ${t('se le suma el HST al cobrar')}` : t('Sin impuesto');
   $('t-inactivo').hidden = p.activo !== false;
   const datos = [];

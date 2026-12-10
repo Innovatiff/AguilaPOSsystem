@@ -40,9 +40,9 @@ async function sembrar() {
   v.ok('editor abierto con el UPC prefijado', (await page.inputValue('#f-upc')) === '633148100013' && (await page.evaluate(() => document.activeElement?.id)) === 'f-marca');
   v.ok('tiendas activas marcadas por defecto', (await page.$$eval('#f-tiendas input:checked', (l) => l.length)) === 2);
   v.ok('la oferta de crear se oculta al abrir el editor', !(await page.isVisible('#oferta-crear')));
-  v.ok('el precio por kilo está oculto para pieza', !(await page.isVisible('#campo-kilo')));
+  v.ok('el precio por libra está oculto para pieza', !(await page.isVisible('#campo-libra')));
   await page.check('input[name="unidad"][value="peso"]');
-  v.ok('y aparece al elegir peso', await page.isVisible('#campo-kilo'));
+  v.ok('y aparece al elegir peso', await page.isVisible('#campo-libra'));
   await page.check('input[name="unidad"][value="pieza"]');
   await page.fill('#f-marca', 'TAJIN');
   await page.fill('#f-nombre', 'CLASICO');
@@ -219,6 +219,56 @@ async function sembrar() {
   v.ok('con un solo resultado no hay botones de página y el resumen dice "1 resultado"', (await page.textContent('#paginacion-resumen')) === '1 resultado' && !(await page.isVisible('#paginacion-botones')));
   await page.screenshot({ path: `${OUT}/e2e-productos-paginacion.png`, fullPage: true });
   await page.fill('#busqueda', '');
+
+  // ---- por libra: en la caja se cobra por libra. Un producto por peso nuevo lleva
+  // precio por libra; los de antes (por kilo) se pasan con un botón.
+  await page.keyboard.press('Alt+n');
+  await page.waitForSelector('dialog#editor[open]');
+  await page.fill('#f-nombre', 'PLATANO');
+  await page.fill('#f-plu', '4011');
+  await page.check('input[name="unidad"][value="peso"]');
+  await page.fill('#f-precio', '1.00');
+  await page.fill('#f-precio-lb', '0.69');
+  await page.check('input[name="fiscal"][value="tasaCero"]');
+  await page.press('#f-precio-lb', 'Enter');
+  await page.waitForFunction(() => !document.getElementById('editor').open, null, { timeout: 15000 });
+  const buscarDoc = async (nombre) => {
+    for (let i = 0; i < 40; i += 1) {
+      const doc = (await c.rest('GET', 'products?pageSize=300')).documents?.find((d) => d.fields.nombre.stringValue === nombre);
+      if (doc) return doc;
+      await page.waitForTimeout(250);
+    }
+    return null;
+  };
+  const platano = await buscarDoc('PLATANO');
+  v.ok('un producto por peso nuevo se guarda con su precio por libra (las reglas lo aceptan) y sin precio por kilo',
+    platano?.fields.precioPorLbCentavos?.integerValue === '69' && 'nullValue' in (platano?.fields.precioPorKgCentavos ?? {}), JSON.stringify(platano?.fields ?? null));
+  await page.fill('#busqueda', 'platano');
+  await page.waitForFunction(() => document.querySelectorAll('#resultados tr').length === 1);
+  v.ok('la lista lo muestra por libra', /PLATANO.*\$0\.69\/lb/.test((await page.textContent('#resultados tr')).replace(/\s+/g, ' ')), await page.textContent('#resultados tr'));
+  await page.fill('#busqueda', '');
+
+  v.ok('sin productos por kilo no hay aviso', await page.isHidden('#aviso-libras'));
+  await c.sembrarProducto('p-aguacate', { plu: '4225', nombre: 'AGUACATE HASS', unidadVenta: 'peso', precioCentavos: 100, precioPorKgCentavos: 549, claseFiscal: 'tasaCero', tiendas: ['talbot'], tokensBusqueda: c.tokens('AGUACATE HASS') });
+  await page.waitForSelector('#aviso-libras:not([hidden])', { timeout: 15000 });
+  v.ok('uno de antes, con precio por kilo: el admin ve el aviso', /1 producto por peso tiene precio por kilo/.test(await page.textContent('#aviso-libras')), await page.textContent('#aviso-libras'));
+  await page.screenshot({ path: `${OUT}/e2e-productos-aviso-libras.png` });
+  let pregunta = '';
+  // Solo se lee la pregunta: la acepta el manejador de comun.cjs (nuevaPagina).
+  page.once('dialog', (dialogo) => {
+    pregunta = dialogo.message();
+  });
+  await page.click('#btn-pasar-libras');
+  await page.waitForSelector('#aviso-libras', { state: 'hidden', timeout: 15000 });
+  v.ok('el botón muestra la conversión de cada uno y pide confirmar', /AGUACATE HASS: \$5\.49\/kg → \$2\.49\/lb/.test(pregunta), pregunta);
+  let aguacate = null;
+  for (let i = 0; i < 40 && aguacate?.precioPorLbCentavos !== 249; i += 1) {
+    aguacate = await c.leerDoc('products/p-aguacate');
+    if (aguacate?.precioPorLbCentavos !== 249) await page.waitForTimeout(250);
+  }
+  v.ok('queda por libra ($2.49/lb) y sin precio por kilo; el de la etiqueta no cambia (las reglas lo aceptan)',
+    aguacate?.precioPorLbCentavos === 249 && aguacate.precioPorKgCentavos === null && aguacate.precioCentavos === 100,
+    JSON.stringify({ lb: aguacate?.precioPorLbCentavos, kg: aguacate?.precioPorKgCentavos, etiqueta: aguacate?.precioCentavos }));
 
   await page.screenshot({ path: `${OUT}/e2e-productos.png`, fullPage: true });
   await browser.close();

@@ -75,6 +75,7 @@ const CASCARA = [
   'icons/icono-maskable-512.png',
   'js/auth.js',
   'js/avisos.js',
+  'js/bascula.js',
   'js/bo.js',
   'js/boton-idioma.js',
   'js/bo-reportes.js',

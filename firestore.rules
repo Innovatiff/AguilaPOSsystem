@@ -119,6 +119,7 @@ service cloud.firestore {
     }
 
     // ----- products ------------------------------------------------------
+    // Todos estos campos, y además precioPorLbCentavos (ver camposProductoValidos).
     function camposProducto() {
       return [
         'upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion',
@@ -128,9 +129,20 @@ service cloud.firestore {
         'creadoEn', 'actualizadoEn', 'actualizadoPor'
       ];
     }
+    // precioPorLbCentavos (precio por libra de lo que se vende por peso) llegó
+    // después: los productos de antes no lo tienen y cuenta como null. Los
+    // demás campos, exactamente.
+    function camposProductoValidos(d) {
+      let claves = d.keys().removeAll(['precioPorLbCentavos']);
+      let lista = camposProducto();
+      return claves.hasOnly(lista) && claves.size() == lista.size();
+    }
 
+    // Por peso: precio por libra, o (los productos de antes) por kilo; uno de
+    // los dos, nunca ambos. Por pieza, ninguno.
     function productoValido(d) {
-      return exactamente(d, camposProducto())
+      let lb = d.get('precioPorLbCentavos', null);
+      return camposProductoValidos(d)
         // UPC-A de 12 dígitos o EAN-13 de 13 (un EAN-13 que empieza por 0 se guarda como UPC-A de 12)
         && (d.upc == null || (d.upc is string && d.upc.matches('^([0-9]{12}|[1-9][0-9]{12})$')))
         && (d.plu == null || (d.plu is string && d.plu.matches('^[0-9]{4,5}$')))
@@ -143,8 +155,10 @@ service cloud.firestore {
         && d.precioCentavos <= 9999999
         && d.unidadVenta in ['pieza', 'peso']
         && (d.unidadVenta == 'pieza'
-              ? (d.precioCentavos > 0 && d.precioPorKgCentavos == null)
-              : (d.precioPorKgCentavos is int && d.precioPorKgCentavos > 0))
+              ? (d.precioCentavos > 0 && d.precioPorKgCentavos == null && lb == null)
+              : (lb == null
+                   ? (d.precioPorKgCentavos is int && d.precioPorKgCentavos > 0)
+                   : (lb is int && lb > 0 && lb <= 9999999 && d.precioPorKgCentavos == null)))
         && d.claseFiscal in ['gravado', 'tasaCero']
         && d.tiendas is list
         && d.tiendas.size() <= 20
@@ -169,7 +183,7 @@ service cloud.firestore {
     }
 
     // Lo que el personal con permiso de catálogo puede cambiar de un producto.
-    // Nunca precioCentavos, precioPorKgCentavos, unidadVenta, claseFiscal ni
+    // Nunca precioCentavos, precioPorLbCentavos, precioPorKgCentavos, unidadVenta, claseFiscal ni
     // activo: el precio lo pone y lo cambia un admin, y una baja se pide.
     function camposEditablesCatalogo() {
       return ['upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion', 'tiendas', 'proveedor',

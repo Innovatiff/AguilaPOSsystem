@@ -6,7 +6,7 @@ import { cargarIngles, fijarIdioma } from '../../js/idioma.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', nombre: 'CLASICO', marca: 'TAJIN', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' };
 const COCA = { id: 'p-coca', upc: '049000006346', nombre: 'COCA COLA', marca: 'COCA-COLA', presentacion: '355mL', precioCentavos: 199, unidadVenta: 'pieza', claseFiscal: 'gravado' };
-const AGUACATE = { id: 'p-aguacate', plu: '4225', nombre: 'AGUACATE HASS', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' };
+const AGUACATE = { id: 'p-aguacate', plu: '4225', nombre: 'AGUACATE HASS', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' };
 const config = configConDefectos({ reciboPie: '¡Gracias por su compra!\nVuelva pronto' });
 const base = { tienda: 'El Águila Market', caja: 'Caja 1', atiende: 'María José López', config };
 
@@ -33,14 +33,14 @@ describe('pantalla del cliente (js/pantalla-cliente.js)', () => {
   it('ticket en curso: cada línea con cantidad × precio e importe, la última en grande y los totales', () => {
     const tajin = lineaDeProducto(TAJIN, { cantidad: 2 });
     const coca = lineaDeProducto(COCA, { cantidad: 3 });
-    const aguacate = lineaDeProducto(AGUACATE, { pesoGramos: 1250 });
+    const aguacate = lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 });
     const { ticket: t, calculo } = ticket([tajin, coca, aguacate]);
     const e = estadoCliente({ ...base, fase: 'venta', ticket: t, calculo, ultima: coca.id });
     assert.equal(e.fase, 'venta');
     assert.deepEqual(e.lineas.map((l) => [l.nombre, l.detalle, l.importe]), [
       ['TAJIN CLASICO 142g', '2 × $4.99', '$9.98'],
       ['COCA-COLA COCA COLA 355mL', '3 × $1.99', '$5.97'],
-      ['AGUACATE HASS', '1.250 kg × $5.49/kg', '$6.86'],
+      ['AGUACATE HASS', '1.250 lb × $5.49/lb', '$6.86'],
     ]);
     assert.equal(e.ultima.nombre, 'COCA-COLA COCA COLA 355mL');
     assert.equal(e.articulos, 6);

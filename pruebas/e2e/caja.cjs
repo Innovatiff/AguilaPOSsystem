@@ -45,7 +45,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await c.sembrarEmpleadaCodigo();
   await c.sembrarEmpleadaCodigo({ ...JEFA, rol: 'admin' });
   await c.sembrarCatalogoDemo();
-  await c.sembrarProducto('p-aguacate', { plu: '4225', nombre: 'AGUACATE HASS', unidadVenta: 'peso', precioCentavos: 100, precioPorKgCentavos: 549, claseFiscal: 'tasaCero', tiendas: ['talbot'], tokensBusqueda: c.tokens('AGUACATE HASS') });
+  await c.sembrarProducto('p-aguacate', { plu: '4225', nombre: 'AGUACATE HASS', unidadVenta: 'peso', precioCentavos: 100, precioPorLbCentavos: 549, claseFiscal: 'tasaCero', tiendas: ['talbot'], tokensBusqueda: c.tokens('AGUACATE HASS') });
   // Existencias contadas: lo que se venda sale de la tienda. La maseca se contó «después» de las ventas
   // (ya las incluye) y la Coca-Cola no tiene existencias en esta tienda.
   const ayer = new Date(Date.now() - 86_400_000);
@@ -195,9 +195,9 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.waitForFunction(() => document.querySelectorAll('#ticket-lineas .linea').length === 3);
   await escribirEnCaja(page, '4225');
   await page.waitForSelector('dialog[open]');
-  v.ok('un PLU por peso pide los kilos', /AGUACATE/.test(await abierto(page).textContent('h2')));
+  v.ok('un PLU por peso, sin báscula en esta computadora, pide las libras', /AGUACATE/.test(await abierto(page).textContent('h2')) && /Peso en libras/.test(await abierto(page).textContent('label')));
   await abierto(page).locator('input').fill('1.250');
-  v.ok('la vista previa calcula el importe del peso', /1\.250 kg × \$5\.49\/kg = \$6\.86/.test(await abierto(page).textContent('.dlg__cuerpo')));
+  v.ok('la vista previa calcula el importe del peso', /1\.250 lb × \$5\.49\/lb = \$6\.86/.test(await abierto(page).textContent('.dlg__cuerpo')));
   await pulsarEnDialogo(page, 'Agregar');
   await esperarSinDialogo(page);
   await escribirEnCaja(page, '1250', false);
@@ -211,7 +211,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await cliente.waitForFunction(() => document.querySelectorAll('#lineas .linea-cliente').length === 5, null, { timeout: 10000 });
   const lineasCliente = await cliente.$$eval('#lineas .linea-cliente', (lis) => lis.map((li) => `${li.querySelector('.linea-cliente__nombre').textContent}|${li.querySelector('.linea-cliente__detalle').textContent}|${li.querySelector('.linea-cliente__importe').textContent}`));
   v.ok('el cliente ve cada artículo conforme se escanea: nombre, cantidad × precio e importe',
-    lineasCliente[0] === 'TAJIN CLASICO 142g|2 × $4.99|$9.98' && lineasCliente[1] === 'COCA-COLA COCA COLA 355mL|3 × $1.99|$5.97' && lineasCliente[3] === 'AGUACATE HASS|1.250 kg × $5.49/kg|$6.86', lineasCliente.join(' · '));
+    lineasCliente[0] === 'TAJIN CLASICO 142g|2 × $4.99|$9.98' && lineasCliente[1] === 'COCA-COLA COCA COLA 355mL|3 × $1.99|$5.97' && lineasCliente[3] === 'AGUACATE HASS|1.250 lb × $5.49/lb|$6.86', lineasCliente.join(' · '));
   v.ok('el último artículo sale en grande, y el total (con su total en efectivo) es el de la caja',
     /Carnicería/.test(await cliente.textContent('#destacado-nombre')) && (await cliente.textContent('#destacado-importe')) === '$12.50'
     && (await cliente.textContent('#t-total')) === '$42.87' && (await cliente.textContent('#t-impuesto')) === '$2.07' && (await cliente.textContent('#t-efectivo')) === 'En efectivo: $42.85'
@@ -273,6 +273,11 @@ const totalTicket = (page) => page.textContent('#tot-total');
   const ventas1 = [...(await c.leerColeccion('ventas')).values()];
   const venta1 = ventas1[0];
   v.ok('la venta queda en Firestore con folio, totales y pago', ventas1.length === 1 && /^\d{6}-01-0001$/.test(venta1.folio) && venta1.totalCentavos === 3037 && venta1.porMetodo.efectivo === 3035 && venta1.redondeoCentavos === -2 && venta1.cambioCentavos === 1965 && venta1.lineasAnuladas === 1, JSON.stringify(venta1 ?? {}).slice(0, 200));
+  const lineaAguacate = venta1?.lineas?.find((l) => l.productoId === 'p-aguacate');
+  const reciboVenta1 = await ultimaImpresion();
+  v.ok('el peso tecleado se guarda en libras y marcado como manual; el recibo dice «PESO MANUAL»',
+    lineaAguacate?.pesoMilesimasLb === 1250 && lineaAguacate.pesoManual === true && lineaAguacate.pesoGramos === null && lineaAguacate.importeCentavos === 686
+    && /1\.250 lb × 5\.49\/lb[\s\S]*PESO MANUAL/.test(reciboVenta1), JSON.stringify(lineaAguacate ?? null));
 
   // ---- 4) descuento con autorización de un administrador
   await escribirEnCaja(page, '633148100013');
@@ -352,7 +357,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
   }
   const aguacate = await c.leerDoc('existencias/talbot__p-aguacate');
   v.ok('cada venta saca de la tienda lo vendido y la devolución lo regresa (las reglas lo aceptan, a nombre de quien cobra)',
-    tajin?.vendidoTienda === 2 && tajin.enTienda.total === 40 && tajin.ultimoMovimiento.por === c.EMPLEADA.codigo && aguacate?.vendidoTienda === 1250,
+    tajin?.vendidoTienda === 2 && tajin.enTienda.total === 40 && tajin.ultimoMovimiento.por === c.EMPLEADA.codigo && aguacate?.vendidoTienda === 567,
     JSON.stringify({ tajin: tajin?.vendidoTienda, aguacate: aguacate?.vendidoTienda, ultimo: tajin?.ultimoMovimiento }));
   const maseca = await c.leerDoc('existencias/talbot__p-maseca');
   const coca = await c.leerDoc('existencias/talbot__p-coca');

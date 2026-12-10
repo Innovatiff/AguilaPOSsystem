@@ -12,7 +12,7 @@
  *   - producto: id del catálogo, o null si llegó algo que aún no está dado de alta.
  */
 import { normalizarTexto } from './esquema.js';
-import { formatearPeso, dividirRedondeado } from './ticket.js';
+import { formatearPeso, lineaEnLibras, gramosDesdeMilesimasLb } from './ticket.js';
 import { t, tc, numero } from './idioma.js';
 
 export const LIMITES_RECEPCION = Object.freeze({
@@ -529,10 +529,33 @@ export function cuentaDesdeConteo(e, lugar, milis) {
 }
 
 /**
+ * Gramos que lleva una etiqueta de balanza por `importeCentavos` de un
+ * producto por peso: importe ÷ precio por libra × 453.59237 (o ÷ precio por
+ * kilo × 1000, en los de antes). En enteros grandes; null si no se puede.
+ */
+function gramosDeEtiqueta(importeCentavos, p) {
+  let numerador;
+  let denominador;
+  if (Number.isSafeInteger(p.precioPorLbCentavos) && p.precioPorLbCentavos > 0) {
+    numerador = BigInt(importeCentavos) * 45359237n;
+    denominador = BigInt(p.precioPorLbCentavos) * 100000n;
+  } else if (Number.isSafeInteger(p.precioPorKgCentavos) && p.precioPorKgCentavos > 0) {
+    numerador = BigInt(importeCentavos) * 1000n;
+    denominador = BigInt(p.precioPorKgCentavos);
+  } else {
+    return null;
+  }
+  const signo = numerador < 0n ? -1n : 1n;
+  const absoluto = numerador < 0n ? -numerador : numerador;
+  const gramos = Number(signo * ((2n * absoluto + denominador) / (2n * denominador)));
+  return Number.isSafeInteger(gramos) ? gramos : null;
+}
+
+/**
  * Lo que una venta o devolución (ventas/{id}) mueve en la tienda, por producto
  * del catálogo: piezas, o gramos en los productos por peso. Una etiqueta de
  * balanza (producto por peso vendido por pieza con el importe impreso) se pasa
- * a gramos con el precio por kilo del catálogo. Positivo en una venta,
+ * a gramos con el precio por libra (o por kilo) del catálogo. Positivo en una venta,
  * negativo en una devolución; las ventas por departamento no cuentan.
  * `producto(id)`: el producto del catálogo, o null. `linea`: el renglón del
  * primer artículo de ese producto (las reglas lo cotejan con la venta).
@@ -544,11 +567,10 @@ export function movimientosDeVenta(venta, producto) {
     const p = producto(l.productoId);
     if (!p) return;
     let cantidad = null;
-    if (l.unidad === 'peso') cantidad = esDePeso(p) ? l.pesoGramos : null;
+    // Lo de peso va en gramos: la venta en libras se convierte (1 lb = 453.59237 g).
+    if (l.unidad === 'peso') cantidad = esDePeso(p) ? (lineaEnLibras(l) ? gramosDesdeMilesimasLb(l.pesoMilesimasLb) : l.pesoGramos) : null;
     else if (!esDePeso(p)) cantidad = l.cantidad;
-    else if (Number.isSafeInteger(p.precioPorKgCentavos) && p.precioPorKgCentavos > 0 && Number.isSafeInteger(l.cantidad) && Number.isSafeInteger(l.precioUnitarioCentavos)) {
-      cantidad = dividirRedondeado(l.cantidad * l.precioUnitarioCentavos * 1000, p.precioPorKgCentavos);
-    }
+    else if (Number.isSafeInteger(l.cantidad) && Number.isSafeInteger(l.precioUnitarioCentavos)) cantidad = gramosDeEtiqueta(l.cantidad * l.precioUnitarioCentavos, p);
     if (!Number.isSafeInteger(cantidad) || cantidad === 0) return;
     const previo = porProducto.get(l.productoId);
     if (previo) previo.cantidad += cantidad;

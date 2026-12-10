@@ -17,7 +17,7 @@ import { t } from './idioma.js';
 /** Columnas del archivo exportado, en este orden. `id` es el id del documento. */
 export const COLUMNAS_EXPORTACION = Object.freeze([
   'id', 'upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion',
-  'precioCentavos', 'unidadVenta', 'precioPorKgCentavos', 'claseFiscal',
+  'precioCentavos', 'unidadVenta', 'precioPorLbCentavos', 'precioPorKgCentavos', 'claseFiscal',
   'tiendas', 'existencias', 'costoCentavos', 'proveedor', 'activo',
   'ultimoPrecioImpresoCentavos', 'fechaUltimaImpresion',
   'creadoEn', 'actualizadoEn', 'actualizadoPor',
@@ -26,7 +26,7 @@ export const COLUMNAS_EXPORTACION = Object.freeze([
 /** Columnas que la importación lee. Las demás del esquema las pone la app. */
 export const COLUMNAS_IMPORTABLES = Object.freeze([
   'id', 'upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion',
-  'precioCentavos', 'unidadVenta', 'precioPorKgCentavos', 'claseFiscal',
+  'precioCentavos', 'unidadVenta', 'precioPorLbCentavos', 'precioPorKgCentavos', 'claseFiscal',
   'tiendas', 'proveedor', 'activo', 'ultimoPrecioImpresoCentavos', 'fechaUltimaImpresion',
 ]);
 
@@ -173,6 +173,7 @@ export function interpretarCelda(columna, texto) {
     case 'presentacion':
       return limpio;
     case 'precioCentavos':
+    case 'precioPorLbCentavos':
     case 'precioPorKgCentavos':
     case 'ultimoPrecioImpresoCentavos':
       return enteroCentavos(limpio, columna);
@@ -211,7 +212,7 @@ export function interpretarCelda(columna, texto) {
 // ------------------------------------------------------------- plan de importación
 const VALORES_NUEVO = Object.freeze({
   upc: null, plu: null, nombre: null, marca: null, descriptor: null, presentacion: '',
-  precioCentavos: null, unidadVenta: 'pieza', precioPorKgCentavos: null, claseFiscal: null,
+  precioCentavos: null, unidadVenta: 'pieza', precioPorLbCentavos: null, precioPorKgCentavos: null, claseFiscal: null,
   tiendas: [], proveedor: null, activo: true, ultimoPrecioImpresoCentavos: null, fechaUltimaImpresion: null,
 });
 
@@ -297,6 +298,8 @@ export function planificarImportacion(archivo, catalogo, correo) {
         }
         if (base.unidadVenta === null) base.unidadVenta = 'pieza';
       }
+      // Con precio por libra, el de kilo (de antes) sobra: se vende por libra.
+      if (base.unidadVenta === 'peso' && base.precioPorLbCentavos != null) base.precioPorKgCentavos = null;
 
       const preparado = armarProducto(base, correo);
       const errores = validarProducto({ ...preparado, creadoEn: {}, actualizadoEn: {} });

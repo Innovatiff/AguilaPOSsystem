@@ -56,6 +56,8 @@ body.pos {
   margin: 0;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  /* Nunca más ancha que la pantalla, aunque la barra traiga mucho. */
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   font-family: var(--pos-fuente);
   color: var(--pos-texto);
@@ -130,8 +132,11 @@ kbd {
 
 .barra__caja,
 .barra__cajera {
+  min-width: 0;
+  overflow: hidden;
   font-size: 15px;
   white-space: nowrap;
+  text-overflow: ellipsis;
   color: #c7ced8;
 }
 
@@ -211,6 +216,49 @@ kbd {
 
 .estado-red[data-estado="enviando"] .estado-red__punto {
   background: #ffcf5a;
+}
+
+/* Báscula en la barra (js/bascula.js): el peso en vivo; amarilla o roja si algo le pasa. */
+.estado-bascula {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 14px 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  color: #e9edf2;
+  background: var(--pos-oscuro-2);
+  font: 600 13px var(--pos-fuente);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.estado-bascula .icono {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.estado-bascula[data-estado="ok"] #barra-bascula-texto {
+  min-width: 6.5ch;
+  font: 500 19px/1 var(--pos-cifras);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.estado-bascula[data-estado="ok"][data-estable="false"] #barra-bascula-texto {
+  opacity: 0.6;
+}
+
+.estado-bascula[data-estado="aviso"] {
+  color: #1c1f24;
+  background: #ffcf5a;
+}
+
+.estado-bascula[data-estado="error"] {
+  color: #fff;
+  background: var(--pos-peligro);
 }
 
 /* ------------------------------------------------------------ pantallas */
@@ -368,6 +416,11 @@ kbd {
 .mensaje-pos[data-tipo="aviso"] {
   color: var(--pos-aviso);
   background: var(--pos-aviso-claro);
+}
+
+.mensaje-pos[data-tipo="ok"] {
+  color: var(--pos-exito-osc);
+  background: #e7f6ed;
 }
 
 /* ------------------------------------------------------------ acceso / bloqueo */
@@ -1103,6 +1156,25 @@ kbd {
 .depto--turquesa { background: #11808a; }
 .depto--gris { background: #59626e; }
 
+/* «Pesar» (sin producto, con la báscula): ocupa la fila completa. */
+.depto--pesar {
+  grid-column: 1 / -1;
+  color: var(--pos-texto);
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--pos-oscuro-2);
+}
+
+.depto--pesar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.depto--pesar .icono {
+  width: 20px;
+  height: 20px;
+}
+
 .funciones {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1190,6 +1262,65 @@ dialog.dlg::backdrop {
 
 dialog.dlg--ancho {
   width: min(860px, 96vw);
+}
+
+/* Esperando peso (báscula): el peso en grande, en vivo. */
+dialog.dlg--pesaje {
+  width: min(560px, 96vw);
+}
+
+.pesaje {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 18px 12px;
+  border-radius: var(--pos-radio);
+  color: #e9edf2;
+  background: var(--pos-oscuro);
+}
+
+.pesaje__peso {
+  display: block;
+  font: 500 64px/1 var(--pos-cifras);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.pesaje__peso[data-estable="false"] {
+  opacity: 0.55;
+}
+
+/* Recibe el foco solo para que el Enter del escáner no toque un botón: no es un control. */
+.pesaje__peso:focus {
+  outline: none;
+}
+
+.pesaje__peso--chico {
+  font-size: 40px;
+  text-align: center;
+}
+
+.pesaje__importe {
+  min-height: 1.3em;
+  color: #ffcf8f;
+  font: 500 28px/1.2 var(--pos-cifras);
+}
+
+.pesaje__estado {
+  display: grid;
+  gap: 4px;
+}
+
+.pesaje__estado .enlace-pos {
+  justify-self: start;
+  margin-top: 0;
+}
+
+.instrucciones-bascula {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 22px;
 }
 
 dialog.dlg--pantalla {
@@ -1816,6 +1947,10 @@ dialog.dlg--pantalla .bloqueo {
 
   .pantalla--venta {
     grid-template-columns: minmax(0, 1.1fr) minmax(380px, 1fr);
+  }
+
+  .barra {
+    gap: 12px;
   }
 
   .totales__fila--total span:last-child {

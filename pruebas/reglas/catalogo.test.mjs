@@ -169,10 +169,17 @@ describe('reglas · app Catálogo y acceso con correo + NIP', () => {
         nombre: 'CLASICO CON LIMON', marca: 'TAJIN', plu: '4011', presentacion: '150g', tiendas: ['talbot', 'erie'], proveedor: 'Distribuidora', tokensBusqueda: ['cla'], ...firma(MARIA),
       }));
     });
-    it('NUNCA cambia el precio, el precio por kilo, la unidad ni la clase fiscal', async () => {
+    it('edita uno por peso de antes (por kilo, sin precio por libra) sin tocar su precio', async () => {
+      const { precioPorLbCentavos: _sinCampo, ...deAntes } = producto({ upc: null, plu: '4225', nombre: 'AGUACATE HASS', marca: null, presentacion: '', unidadVenta: 'peso', precioCentavos: 100, precioPorKgCentavos: 549, claseFiscal: 'tasaCero' });
+      await sembrar({ 'products/kg1': deAntes });
+      await assertSucceeds(updateDoc(doc(contexto(MARIA), 'products/kg1'), { nombre: 'AGUACATE HASS GRANDE', tokensBusqueda: ['agu'], ...firma(MARIA) }));
+      await assertFails(updateDoc(doc(contexto(MARIA), 'products/kg1'), { precioPorLbCentavos: 249, precioPorKgCentavos: null, ...firma(MARIA) }), 'pasarlo a libras es del admin');
+    });
+    it('NUNCA cambia el precio, el precio por libra o por kilo, la unidad ni la clase fiscal', async () => {
       const db = contexto(MARIA);
       await assertFails(updateDoc(doc(db, 'products/p1'), { precioCentavos: 1, ...firma(MARIA) }));
       await assertFails(updateDoc(doc(db, 'products/p1'), { unidadVenta: 'peso', precioPorKgCentavos: 549, ...firma(MARIA) }));
+      await assertFails(updateDoc(doc(db, 'products/p1'), { unidadVenta: 'peso', precioPorLbCentavos: 249, ...firma(MARIA) }));
       await assertFails(updateDoc(doc(db, 'products/p1'), { claseFiscal: 'tasaCero', ...firma(MARIA) }));
       const marca = Timestamp.fromMillis(Date.now());
       const lote = writeBatch(db);

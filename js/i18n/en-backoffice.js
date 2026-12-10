@@ -36,6 +36,7 @@ export const BACKOFFICE = Object.freeze({
   Artículo: 'Item',
   Importe: 'Amount',
   'linea|Venta libre por departamento': 'Open-price department sale',
+  manual: 'manual', // peso tecleado, junto al peso de la línea
   Reembolso: 'Refund',
   Redondeo: 'Rounding',
   'Ver el turno': 'View shift',

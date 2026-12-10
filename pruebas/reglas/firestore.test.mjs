@@ -168,6 +168,29 @@ describe('reglas de Firestore', () => {
       await assertSucceeds(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { upc: null, unidadVenta: 'peso', precioPorKgCentavos: 1599, precioCentavos: 0 })));
       await assertFails(setDoc(doc(db, 'products/p3'), productoDemo(JEFA, { precioPorKgCentavos: 100 })));
     });
+    it('por peso: precio por libra (o por kilo, los de antes); nunca los dos, y por pieza ninguno', async () => {
+      const db = contexto(JEFA);
+      const porPeso = (extra) => productoDemo(JEFA, { upc: null, unidadVenta: 'peso', precioCentavos: 0, precioPorKgCentavos: null, ...extra });
+      await assertSucceeds(setDoc(doc(db, 'products/lb1'), porPeso({ precioPorLbCentavos: 249 })));
+      await assertFails(setDoc(doc(db, 'products/lb2'), porPeso({ precioPorLbCentavos: 249, precioPorKgCentavos: 549 })), 'los dos');
+      await assertFails(setDoc(doc(db, 'products/lb3'), porPeso({ precioPorLbCentavos: 0 })), 'cero');
+      await assertFails(setDoc(doc(db, 'products/lb4'), porPeso({ precioPorLbCentavos: 2.49 })), 'no entero');
+      await assertFails(setDoc(doc(db, 'products/lb5'), porPeso({ precioPorLbCentavos: 10000000 })), 'demasiado alto');
+      await assertFails(setDoc(doc(db, 'products/lb6'), porPeso({ precioPorLbCentavos: null })), 'sin precio');
+      await assertFails(setDoc(doc(db, 'products/lb7'), productoDemo(JEFA, { precioPorLbCentavos: 249 })), 'por pieza');
+      // Uno de antes no tiene el campo: sigue siendo válido. Otro campo fuera del esquema, no.
+      const { precioPorLbCentavos: _sinCampo, ...deAntes } = porPeso({ precioPorKgCentavos: 549 });
+      await assertSucceeds(setDoc(doc(db, 'products/lb8'), deAntes));
+      await assertFails(setDoc(doc(db, 'products/lb9'), { ...deAntes, precioPorOnzaCentavos: 10 }), 'campo de más');
+    });
+    it('pasar uno de antes (por kilo) a precio por libra: el admin sí, una empleada no', async () => {
+      const { precioPorLbCentavos: _sinCampo, ...deAntes } = productoDemo(JEFA, { upc: null, unidadVenta: 'peso', precioCentavos: 0, precioPorKgCentavos: 549 });
+      await sembrar({ 'products/kg1': deAntes });
+      const pase = { precioPorLbCentavos: 249, precioPorKgCentavos: null, actualizadoEn: Timestamp.now() };
+      await assertFails(updateDoc(doc(contexto(EMPLEADA), 'products/kg1'), { ...pase, actualizadoPor: '100123' }));
+      await assertFails(updateDoc(doc(contexto(JEFA), 'products/kg1'), { precioPorLbCentavos: 249, actualizadoEn: Timestamp.now(), actualizadoPor: '100150' }), 'sin quitar el de kilo');
+      await assertSucceeds(updateDoc(doc(contexto(JEFA), 'products/kg1'), { ...pase, actualizadoPor: '100150' }));
+    });
     it('el catálogo no puede fijar existencias ni costo (son del POS)', async () => {
       const db = contexto(JEFA);
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { existencias: 5 })));

@@ -290,14 +290,18 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
   receipt or slip opens it. "Abrir cajón" prints a small slip for that reason.
 - Card terminal (Moneris or similar) stand-alone: the cashier charges on the
   terminal and records the approved payment in the register.
-- Scales are not integrated: weighed items ask for the weight (kg), and
-  price-embedded scale labels (UPC starting with 2) are read automatically.
+- **Scale** (optional): a Kilotech KRS-SWP, or another scale that speaks
+  its "SW ECR" protocol, on the 9-pin serial cable or a USB-serial adapter.
+  Chrome talks to it directly (Web Serial): nothing to install besides the
+  adapter's own driver. See *The scale* below. Without one, weighed items
+  ask for the pounds. Price-embedded scale labels (UPC starting with 2) are
+  read automatically either way.
 
 **A cashier's day**
 
 1. **Open the shift**: only the 6-digit PIN on the register's start screen, then the
    opening float (suggested amount from Configuración). An opening slip prints.
-2. **Sell**: scan; or type a PLU (4–5 digits; weighed items ask for kilos); or
+2. **Sell**: scan; or type a PLU (4–5 digits; weighed items wait for the scale); or
    type letters to search by name; `3×` (or `3*`) then scan adds three; type a
    price and touch a department key for items without a code (`499` = $4.99).
    An unknown barcode offers to sell it by department. Lines can be changed:
@@ -327,7 +331,7 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
    **hours at the register**. The register returns to its start screen.
 
 Keyboard: F1 shortcuts, F2 price check, F3 search, F4/Supr void line, F5
-quantity, F6 hold, F7 ticket discount, F8 return, F9 more, F10 pay, ↑/↓ select
+quantity (weight on a weighed line), F6 hold, F7 ticket discount, F8 return, F9 more, F10 pay, ↑/↓ select
 a line, +/− one more/less, Esc clear.
 
 **Rules that keep the money right** (`js/ticket.js`, `firestore.rules`):
@@ -349,11 +353,60 @@ shows how many are pending), the PIN unlocks against a local hash (never the
 PIN itself), and the shift can be closed. Opening a shift, admin approvals and
 signing in need the internet.
 
+### The scale
+
+Weighed items sell **by the pound**: the product has a price per lb
+(Productos, "Precio por libra"), and the line is pounds × price per lb,
+rounded to the cent and computed in integers (thousandths of a pound × cents
+÷ 1000). Products saved before had a price per kilo: they still sell,
+converted to the pound ($5.49/kg = $2.49/lb), and Productos offers admins a
+**Pasar a precio por libra** button that converts them all at once.
+
+**Setting up the Kilotech KRS-SWP** (once per register):
+
+1. On the scale, choose **ECR TYPE 5** (NCI): turn it off, hold **ZERO** and
+   turn it on; at "U SEt" press ZERO, change the number with **TARE** and save
+   with ZERO. TYPE 4 (NCI) and TYPE 6 (CAS) work too.
+2. Set the scale to **pounds (lb)**. In kilos or ounces the register does not
+   take the weight and says so.
+3. Plug the 9-pin serial cable into the PC's COM port, or into a USB-serial
+   adapter (install the adapter's driver if Windows asks). Some scales need a
+   crossed (null-modem) cable: if it does not answer, try one.
+4. In the register (Chrome or Edge): **Más (F9) → Báscula → Conectar báscula**
+   and pick the scale's port from Chrome's list. The register tries NCI
+   (9600 baud, 7 data bits, even parity) and CAS (9600, 8N1) and keeps the
+   one that answers. From then on it connects by itself when the register
+   opens and when the cable is plugged back in. "Olvidar báscula" removes it
+   from that PC.
+
+The top bar shows the live weight (red when the scale is disconnected, in
+kilos, or overloaded).
+
+**Selling with the scale**
+
+- Find the product (PLU, name or scan): the register says **"Esperando
+  peso"** with the price per lb. Put the item on the scale: once the weight is
+  steady (two equal readings) the line is added by itself, e.g.
+  `2.346 lb × $0.69/lb = $1.62`. The item can also go on the scale first.
+- For the next item, the previous one has to come off the scale (it waits for
+  zero), so a weight is never charged twice by accident. **Usar este peso**
+  takes the weight on the scale anyway (two bags of the same weight, or a
+  scale that does not quite return to zero). The scanner's Enter never takes
+  a weight.
+- **Pesar** (first key above the departments): something weighed that is not
+  in the catalog. Weigh it, choose the department (it decides the tax), type
+  the price per lb. Typing the price first (`199` = $1.99) and then touching
+  Pesar skips that question.
+- **Escribir peso** types the pounds by hand (scale off, or in kilos): the line
+  says "Peso tecleado" and the receipt **PESO MANUAL**.
+- F5 on a weighed line weighs it again; the cashier confirms with "Usar este
+  peso".
+
 ### Customer display (`/caja/cliente.html`)
 
 A second screen facing the customer: welcome with the store name; while
 selling, the last item scanned in large print (name, quantity × price or
-kilos × price per kg, amount), every item of the ticket with its amount, and
+pounds × price per lb, amount), every item of the ticket with its amount, and
 the total (with the cash total when the 5 ¢ rounding changes it), items, HST
 and discounts ("Usted ahorra"); while paying, what has been paid and what is
 still owed; when the sale is done, "¡Gracias por su compra!" (the receipt
@@ -417,7 +470,7 @@ closes, the tablet shows "Caja cerrada".
 For every staff member, on a phone or at a PC. Sign in with email and PIN;
 search by name, type a code or PLU, scan with the USB scanner, or tap
 **Escanear** to use the phone camera (native `BarcodeDetector` or the vendored
-ZXing). Shows the price, per kg for weighed items, the tax mark and the codes.
+ZXing). Shows the price, per lb for weighed items, the tax mark and the codes.
 Read-only. Installable on the phone's home screen.
 
 ## Catálogo (`/catalogo/`)
@@ -564,7 +617,7 @@ stay reserved for scale labels with the price inside.
 
 **Export**: UTF-8 with BOM, comma separated, CRLF, one row per product, the
 columns in this order: `id, upc, plu, nombre, marca, descriptor, presentacion,
-precioCentavos, unidadVenta, precioPorKgCentavos, claseFiscal, tiendas,
+precioCentavos, unidadVenta, precioPorLbCentavos, precioPorKgCentavos, claseFiscal, tiendas,
 existencias, costoCentavos, proveedor, activo, ultimoPrecioImpresoCentavos,
 fechaUltimaImpresion, creadoEn, actualizadoEn, actualizadoPor`. Money is
 integer cents, `tiendas` are joined with `|`, timestamps are ISO 8601,

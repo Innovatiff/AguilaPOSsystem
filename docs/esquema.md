@@ -124,7 +124,8 @@ equal `staff/{codigo}.cuentaVersion` after the same batch. Never deleted.
 | presentacion | string, ≤30 | "142g", "240mL" |
 | precioCentavos | integer, 0–9 999 999 | > 0 when unidadVenta is `pieza` |
 | unidadVenta | `"pieza"` \| `"peso"` | |
-| precioPorKgCentavos | integer \| null | required > 0 for `peso`, must be null for `pieza` |
+| precioPorLbCentavos | integer \| null, 1–9 999 999 (key optional) | price per lb of a `peso` product; null or absent for `pieza`. Products saved before it lack the key |
+| precioPorKgCentavos | integer \| null | older `peso` products only. A `peso` product has exactly one of the two prices (lb, or kg on the older ones); both null for `pieza` |
 | claseFiscal | `"gravado"` \| `"tasaCero"` | tag indicator derives from this: `+Tx` / `c` |
 | tiendas | array of storeId, ≤20 | |
 | existencias | integer \| null | POS-owned; catalog leaves null and cannot change it |
@@ -177,7 +178,7 @@ Immutable. `entradaId` = `${productId}_${fecha.toMillis()}`.
 ## Invariants the rules enforce
 
 **Only admins set prices.** Creating a product, writing `priceHistory`, and
-changing `precioCentavos`, `precioPorKgCentavos`, `unidadVenta`, `claseFiscal`
+changing `precioCentavos`, `precioPorLbCentavos`, `precioPorKgCentavos`, `unidadVenta`, `claseFiscal`
 or `activo` require the writer's `staff` record to have `rol = admin`. Staff with
 `catalogo = true` may update an **active** product's `upc`, `plu`, `nombre`,
 `marca`, `descriptor`, `presentacion`, `tiendas`, `proveedor`, `tokensBusqueda`,
@@ -396,8 +397,8 @@ does **not** change `products` (the product schema is unchanged).
   `setDoc(…, { merge: true })`: counting the store and counting the warehouse
   do not overwrite each other, and counting a place resets its counter to 0.
 - **Sales**: when the server confirms a ticket, the register adds what it sold
-  (pieces, or grams for weighed products; a scale label is converted with the
-  price per kg) to `vendidoTienda`, and a return subtracts it
+  (pieces, or grams for weighed products: pounds are converted to grams, and
+  a scale label with the price per lb or kg) to `vendidoTienda`, and a return subtracts it
   (`increment`). It only does so for products that already have a document in
   that store and if the ticket is later than the store's last count (anything
   earlier is already in the count). Department (open-price) sales do not move

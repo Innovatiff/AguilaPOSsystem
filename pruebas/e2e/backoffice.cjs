@@ -32,7 +32,7 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
     tajin: { id: 'p-tajin', upc: '633148100013', nombre: 'CLASICO', marca: 'TAJIN', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' },
     coca: { id: 'p-coca', upc: '049000006346', nombre: 'COCA COLA', marca: 'COCA-COLA', presentacion: '355mL', precioCentavos: 199, unidadVenta: 'pieza', claseFiscal: 'gravado' },
     maseca: { id: 'p-maseca', upc: '074734040014', nombre: 'HARINA DE MAIZ', marca: 'MASECA', presentacion: '1.8kg', precioCentavos: 549, unidadVenta: 'pieza', claseFiscal: 'tasaCero' },
-    aguacate: { id: 'p-aguacate', plu: '4225', nombre: 'AGUACATE HASS', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' },
+    aguacate: { id: 'p-aguacate', plu: '4225', nombre: 'AGUACATE HASS', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' },
   };
   const carniceria = { id: 'carniceria', nombre: 'Carnicería', claseFiscal: 'tasaCero' };
   const turno = {
@@ -46,7 +46,7 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
     numero += 1;
     const lineas = def.lineas.map(([que, cantidad]) => {
       if (que === 'carniceria') return lineaDeDepartamento(carniceria, cantidad);
-      if (que === 'aguacate') return lineaDeProducto(productos.aguacate, { pesoGramos: cantidad });
+      if (que === 'aguacate') return lineaDeProducto(productos.aguacate, { pesoMilesimasLb: cantidad }); // milésimas de libra
       return lineaDeProducto(productos[que], { cantidad });
     });
     const calculo = calcularTicket(lineas);
@@ -360,12 +360,17 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
     (await page.evaluate(() => window.__impresiones)).length === impresionesAntes + 1 && /RECIBO DE PRUEBA/.test(textoPrueba) && /NO ES UNA VENTA/.test(textoPrueba)
     && /Rollo de 58 mm: la regla debe medir 48 mm/.test(textoPrueba) && /TOTAL/.test(textoPrueba) && /Aguacate/.test(textoPrueba)
     && prueba.recibos === 1 && prueba.papel === '58' && prueba.prueba && prueba.regla === '48mm', JSON.stringify(prueba));
+  // imprimir() quita «imprimiendo» con un setTimeout(0) al volver de window.print(): se espera a que
+  // lo haga, o la quitaría después de ponerla aquí para ver la hoja como al imprimir.
+  await page.waitForFunction(() => !document.body.classList.contains('imprimiendo'), null, { timeout: 5000 });
   await page.evaluate(() => document.body.classList.add('imprimiendo'));
   await page.emulateMedia({ media: 'print' });
   const enPapel = await page.$eval('#zona-impresion .recibo', (r) => ({
     recibo: r.getBoundingClientRect().width, regla: r.querySelector('svg.recibo__regla').getBoundingClientRect().width, desborde: r.scrollWidth - r.clientWidth,
-    soloRecibo: [...document.body.children].every((n) => n.id === 'zona-impresion' || getComputedStyle(n).display === 'none'),
+    otros: [...document.body.children].filter((n) => n.id !== 'zona-impresion' && getComputedStyle(n).display !== 'none')
+      .map((n) => `${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''}${n.classList.length ? `.${[...n.classList].join('.')}` : ''}`),
   }));
+  enPapel.soloRecibo = enPapel.otros.length === 0;
   const mm48 = (48 / 25.4) * 96;
   v.ok('en papel: el recibo y la regla miden 48 mm, nada se sale y solo sale el recibo',
     Math.abs(enPapel.recibo - mm48) < 0.5 && Math.abs(enPapel.regla - mm48) < 0.5 && enPapel.desborde === 0 && enPapel.soloRecibo, JSON.stringify(enPapel));

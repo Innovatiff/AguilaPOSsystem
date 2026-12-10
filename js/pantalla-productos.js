@@ -13,11 +13,12 @@ import { avisar } from './avisos.js';
 import { t, tc, locale } from './idioma.js';
 import {
   observarCatalogo, observarTiendas, buscarPorUPC, observarProducto, observarHistorial,
-  crearProducto, actualizarProducto, esperarConfirmacion,
+  crearProducto, actualizarProducto, esperarConfirmacion, pasarALibras,
 } from './productos.js';
 import { coincideBusqueda, diferenciasProducto, validarProducto, armarProducto, pareceUPC } from './esquema.js';
 import { normalizarUPC, tipoDeCodigo } from './upca.js';
 import { formatearPrecio, indicadorFiscal, centavosDesdeTexto, textoDesdeCentavos } from './precios.js';
+import { precioPorLibra } from './ticket.js';
 import { renderEtiqueta, ajustarEtiqueta } from './etiquetas.js';
 import { camaraDisponible, abrirEscaner, mensajeCamara, confirmarLectura } from './escaner.js';
 import { cargarNombres, nombreDeUsuario } from './personal.js';
@@ -49,7 +50,7 @@ const form = $('form-producto');
 const avisoEditor = $('editor-aviso');
 const btnGuardar = $('btn-guardar');
 const btnDesactivar = $('btn-desactivar');
-const campoKilo = $('campo-kilo');
+const campoLibra = $('campo-libra');
 const casillasTiendas = $('f-tiendas');
 const vistaEtiqueta = $('vista-etiqueta');
 const vistaAviso = $('vista-aviso');
@@ -77,7 +78,7 @@ const esMovil = () => window.matchMedia('(max-width: 720px), (pointer: coarse)')
 
 const VACIO = Object.freeze({
   upc: null, plu: null, nombre: '', marca: null, descriptor: null, presentacion: '',
-  precioCentavos: null, unidadVenta: 'pieza', precioPorKgCentavos: null, claseFiscal: 'gravado',
+  precioCentavos: null, unidadVenta: 'pieza', precioPorLbCentavos: null, precioPorKgCentavos: null, claseFiscal: 'gravado',
   tiendas: null, proveedor: null, activo: true,
 });
 
@@ -113,6 +114,55 @@ function mostrarMensaje(elemento, texto) {
   elemento.hidden = !texto;
 }
 
+// ------------------------------------------------------------- por libra
+// Lo que se vende por peso va por libra. Los productos de antes tienen precio
+// por kilo: la caja ya los cobra por libra (convertido), y aquí el admin los
+// pasa todos de una vez (o uno por uno al editarlos).
+
+/** Productos por peso que todavía tienen precio por kilo. */
+const deKiloPendientes = () => [...catalogo.values()].filter((p) => p.unidadVenta === 'peso'
+  && p.precioPorLbCentavos == null && Number.isSafeInteger(p.precioPorKgCentavos) && p.precioPorKgCentavos > 0);
+
+let pasandoALibras = false;
+function pintarAvisoLibras() {
+  const aviso = $('aviso-libras');
+  const pendientes = esAdmin ? deKiloPendientes() : [];
+  aviso.hidden = pendientes.length === 0;
+  if (pendientes.length === 0) return;
+  const n = pendientes.length;
+  $('aviso-libras-texto').textContent = n === 1
+    ? t('1 producto por peso tiene precio por kilo. En la caja se cobra por libra.')
+    : t('{n} productos por peso tienen precio por kilo. En la caja se cobran por libra.', { n });
+  $('btn-pasar-libras').disabled = pasandoALibras;
+}
+
+$('btn-pasar-libras').addEventListener('click', async () => {
+  const pendientes = deKiloPendientes();
+  if (pasandoALibras || pendientes.length === 0) return;
+  const MOSTRAR = 15;
+  const lineas = pendientes.slice(0, MOSTRAR).map((p) => `• ${nombreCompleto(p)}: ${formatearPrecio(p.precioPorKgCentavos)}/kg → ${formatearPrecio(precioPorLibra(p))}/lb`);
+  if (pendientes.length > MOSTRAR) lineas.push(t('… y {n} más', { n: pendientes.length - MOSTRAR }));
+  const pregunta = `${t('¿Pasar a precio por libra? (1 kg = 2.2046 lb, redondeado al centavo)')}\n\n${lineas.join('\n')}\n\n${t('Después puedes corregir cualquiera en su ficha.')}`;
+  if (!window.confirm(pregunta)) return;
+  pasandoALibras = true;
+  pintarAvisoLibras();
+  try {
+    const resumen = await pasarALibras(pendientes, personal.usuario);
+    if (resumen.fallidos.length) {
+      avisar(t('No se pudo pasar a libras: {nombres}.', { nombres: resumen.fallidos.map((f) => nombreCompleto(f.producto)).join(', ') }), 'error', 0);
+    } else {
+      avisar(resumen.pendientes
+        ? t('{n} productos pasados a precio por libra (se enviarán al recuperar la señal).', { n: resumen.total })
+        : t('{n} productos pasados a precio por libra.', { n: resumen.total }), resumen.pendientes ? 'info' : 'ok');
+    }
+  } catch (error) {
+    avisar(mensajeError(error), 'error', 0);
+  } finally {
+    pasandoALibras = false;
+    pintarAvisoLibras();
+  }
+});
+
 // ------------------------------------------------------------- catálogo
 observarCatalogo(
   ({ catalogo: mapa, desdeCache, pendientes }) => {
@@ -123,6 +173,7 @@ observarCatalogo(
     const origen = desdeCache ? (pendientes ? t('datos locales, con cambios por enviar') : t('datos locales')) : t('sincronizado');
     estadoCatalogo.textContent = `${n === 1 ? t('{n} producto', { n }) : t('{n} productos', { n })} · ${origen}`;
     pintarResultados();
+    pintarAvisoLibras();
   },
   (error) => avisar(t('No se pudo cargar el catálogo: {error}', { error: mensajeError(error) }), 'error', 0),
 );
@@ -244,9 +295,8 @@ function fila(producto) {
   if (secundario) nombre.append(crear('span', 'secundario', secundario));
 
   const codigo = producto.upc ?? (producto.plu ? `PLU ${producto.plu}` : '—');
-  const precio = producto.unidadVenta === 'peso' && producto.precioPorKgCentavos
-    ? `${formatearPrecio(producto.precioPorKgCentavos)}/kg`
-    : precioConIndicador(producto);
+  const porLibra = producto.unidadVenta === 'peso' ? precioPorLibra(producto) : null;
+  const precio = porLibra ? `${formatearPrecio(porLibra)}/lb` : precioConIndicador(producto);
   tr.append(nombre, crear('td', '', codigo), crear('td', '', precio), crear('td', '', producto.tiendas.join(', ') || '—'), crear('td', '', producto.activo ? t('Activo') : t('Inactivo')));
   tr.addEventListener('click', () => abrirSegunDispositivo(producto.id));
   tr.addEventListener('keydown', teclasFila);
@@ -454,7 +504,12 @@ function llenarFormulario(p) {
   $('f-presentacion').value = p.presentacion ?? '';
   form.unidad.value = p.unidadVenta ?? 'pieza';
   $('f-precio').value = p.precioCentavos == null ? '' : textoDesdeCentavos(p.precioCentavos);
-  $('f-precio-kg').value = p.precioPorKgCentavos == null ? '' : textoDesdeCentavos(p.precioPorKgCentavos);
+  // Los de antes, por kilo: se propone el precio por libra equivalente (al guardar queda por libra).
+  const porLibra = p.unidadVenta === 'peso' ? precioPorLibra(p) : null;
+  $('f-precio-lb').value = porLibra == null ? '' : textoDesdeCentavos(porLibra);
+  const deKilo = p.unidadVenta === 'peso' && p.precioPorLbCentavos == null && Number.isSafeInteger(p.precioPorKgCentavos);
+  $('nota-libra').hidden = !(deKilo && esAdmin);
+  if (deKilo && esAdmin) $('nota-libra').textContent = t('Antes: {precio}/kg. Revisa el precio por libra y guarda.', { precio: formatearPrecio(p.precioPorKgCentavos) });
   form.fiscal.value = p.claseFiscal ?? 'gravado';
   $('f-proveedor').value = p.proveedor ?? '';
   // Producto nuevo (tiendas null): todas las tiendas activas marcadas por defecto.
@@ -463,12 +518,12 @@ function llenarFormulario(p) {
 }
 
 /** Solo un administrador cambia el precio (y la unidad de venta) de un producto existente; los demás lo ven en solo lectura. */
-const CAMPOS_PRECIO = ['precioCentavos', 'precioPorKgCentavos', 'unidadVenta', 'claseFiscal'];
+const CAMPOS_PRECIO = ['precioCentavos', 'precioPorLbCentavos', 'precioPorKgCentavos', 'unidadVenta', 'claseFiscal'];
 const NOTA_PRECIO_BLOQUEADO = t('El precio, la unidad de venta y la clase fiscal solo los cambia un administrador. Lo demás sí se puede editar.');
 const NOTA_PRECIO_SOLICITUD = t('Sin precio: el precio y la clase fiscal los pone un administrador. El producto entra al catálogo cuando aprueba la solicitud.');
 function bloquearPrecio(bloqueado) {
   $('f-precio').readOnly = bloqueado;
-  $('f-precio-kg').readOnly = bloqueado;
+  $('f-precio-lb').readOnly = bloqueado;
   for (const radio of form.querySelectorAll('input[name="unidad"], input[name="fiscal"]')) radio.disabled = bloqueado;
   $('nota-precio').hidden = !bloqueado;
   $('nota-precio').querySelector('.nota').textContent = NOTA_PRECIO_BLOQUEADO;
@@ -521,12 +576,20 @@ function leerFormulario({ sinPrecio = false } = {}) {
       throw new ErrorCampo(error.message, $('f-precio'));
     }
   }
+  let precioPorLbCentavos = null;
   let precioPorKgCentavos = null;
   if (unidadVenta === 'peso' && !sinPrecio) {
-    try {
-      precioPorKgCentavos = centavosDesdeTexto($('f-precio-kg').value);
-    } catch (error) {
-      throw new ErrorCampo(t('Precio por kilo: {error}', { error: error.message }), $('f-precio-kg'));
+    if ($('f-precio-lb').readOnly && estado.actual) {
+      // Sin permiso para el precio: queda como estaba (también el de kilo, en los de antes).
+      precioPorLbCentavos = estado.actual.precioPorLbCentavos ?? null;
+      precioPorKgCentavos = estado.actual.precioPorKgCentavos ?? null;
+    } else {
+      try {
+        precioPorLbCentavos = centavosDesdeTexto($('f-precio-lb').value);
+      } catch (error) {
+        throw new ErrorCampo(t('Precio por libra: {error}', { error: error.message }), $('f-precio-lb'));
+      }
+      if (precioPorLbCentavos <= 0) throw new ErrorCampo(t('El precio por libra debe ser mayor que cero.'), $('f-precio-lb'));
     }
   }
   return {
@@ -538,6 +601,7 @@ function leerFormulario({ sinPrecio = false } = {}) {
     presentacion: $('f-presentacion').value,
     precioCentavos,
     unidadVenta,
+    precioPorLbCentavos,
     precioPorKgCentavos,
     claseFiscal: form.fiscal.value,
     tiendas: [...casillasTiendas.querySelectorAll('input:checked')].map((c) => c.value),
@@ -550,8 +614,8 @@ const sucio = () => huellaFormulario() !== estado.inicial;
 
 function actualizarUnidad() {
   const peso = form.unidad.value === 'peso' && estado.modo !== 'solicitar';
-  campoKilo.hidden = !peso;
-  $('f-precio-kg').required = peso;
+  campoLibra.hidden = !peso;
+  $('f-precio-lb').required = peso;
 }
 for (const radio of form.querySelectorAll('input[name="unidad"]')) radio.addEventListener('change', actualizarUnidad);
 
@@ -720,7 +784,7 @@ function actualizarVista() {
     presentacion: $('f-presentacion').value,
     precioCentavos,
     unidadVenta: form.unidad.value,
-    precioPorKgCentavos: 1,
+    precioPorLbCentavos: 1,
     claseFiscal: form.fiscal.value,
   };
   try {
@@ -956,8 +1020,9 @@ function filaFicha(lista, termino, valor) {
 function pintarDetalle(p) {
   $('detalle-titulo').textContent = p.nombre;
   $('detalle-sub').textContent = [p.marca, p.presentacion, p.descriptor].filter(Boolean).join(' · ') || ' ';
-  const porPeso = p.unidadVenta === 'peso' && p.precioPorKgCentavos;
-  $('detalle-precio').textContent = porPeso ? `${formatearPrecio(p.precioPorKgCentavos)}/kg` : formatearPrecio(p.precioCentavos);
+  const porLibra = p.unidadVenta === 'peso' ? precioPorLibra(p) : null;
+  const porPeso = porLibra !== null;
+  $('detalle-precio').textContent = porPeso ? `${formatearPrecio(porLibra)}/lb` : formatearPrecio(p.precioCentavos);
   $('detalle-fiscal').textContent = indicadorFiscal(p.claseFiscal);
   $('detalle-kilo').hidden = !porPeso;
   if (porPeso) $('detalle-kilo').textContent = t('Precio de referencia en etiqueta: {precio}', { precio: formatearPrecio(p.precioCentavos) });

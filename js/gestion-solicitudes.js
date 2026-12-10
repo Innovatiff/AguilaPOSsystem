@@ -15,6 +15,7 @@ import { chip, mostrarMensaje, fechaCorta, hora } from './bo.js';
 import { observarTodas, aprobarAlta, aprobarBaja, rechazar } from './solicitudes.js';
 import { obtenerProducto, buscarPorUPC, observarTiendas, esperarConfirmacion } from './productos.js';
 import { centavosDesdeTexto, formatearPrecio, indicadorFiscal } from './precios.js';
+import { precioPorLibra } from './ticket.js';
 import { cargarNombres, nombreDeUsuario } from './personal.js';
 
 const { personal } = await requerirPersonal();
@@ -70,7 +71,7 @@ function tarjetaAlta(solicitud) {
   const p = solicitud.producto ?? {};
   const porPeso = p.unidadVenta === 'peso';
   const precio = h('input', { id: `precio-${solicitud.id}`, inputmode: 'decimal', autocomplete: 'off', placeholder: '4.99' });
-  const precioKg = h('input', { id: `kilo-${solicitud.id}`, inputmode: 'decimal', autocomplete: 'off', placeholder: '15.99' });
+  const precioLb = h('input', { id: `libra-${solicitud.id}`, inputmode: 'decimal', autocomplete: 'off', placeholder: '2.99' });
   const fiscal = h('fieldset', { class: 'solicitud__fiscal' },
     h('legend', { text: t('Clase fiscal *') }),
     h('label', {}, h('input', { type: 'radio', name: `fiscal-${solicitud.id}`, value: 'gravado' }), ' ' + t('Gravado (+HST, etiqueta +Tx)')),
@@ -91,7 +92,7 @@ function tarjetaAlta(solicitud) {
     duplicado,
     h('div', { class: 'solicitud__precio' },
       h('div', { class: 'campo' }, h('label', { for: precio.id, text: porPeso ? t('Precio en la etiqueta ($) *') : t('Precio ($) *') }), precio),
-      porPeso ? h('div', { class: 'campo' }, h('label', { for: precioKg.id, text: t('Precio por kilo ($) *') }), precioKg) : null,
+      porPeso ? h('div', { class: 'campo' }, h('label', { for: precioLb.id, text: t('Precio por libra ($/lb) *') }), precioLb) : null,
       fiscal),
     aviso,
     h('div', { class: 'solicitud__acciones' },
@@ -114,7 +115,7 @@ function tarjetaAlta(solicitud) {
   agregar.addEventListener('click', () => conBloqueo(solicitud, tarjeta, async () => {
     if (!duplicado.hidden) throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
     let precioCentavos;
-    let precioPorKgCentavos = null;
+    let precioPorLbCentavos = null;
     try {
       precioCentavos = centavosDesdeTexto(precio.value);
     } catch (error) {
@@ -123,15 +124,15 @@ function tarjetaAlta(solicitud) {
     if (precioCentavos <= 0 && !porPeso) throw Object.assign(new Error(t('El precio debe ser mayor que cero.')), { campo: precio });
     if (porPeso) {
       try {
-        precioPorKgCentavos = centavosDesdeTexto(precioKg.value);
+        precioPorLbCentavos = centavosDesdeTexto(precioLb.value);
       } catch (error) {
-        throw Object.assign(new Error(t('Precio por kilo: {error}', { error: error.message })), { campo: precioKg });
+        throw Object.assign(new Error(t('Precio por libra: {error}', { error: error.message })), { campo: precioLb });
       }
-      if (precioPorKgCentavos <= 0) throw Object.assign(new Error(t('El precio por kilo debe ser mayor que cero.')), { campo: precioKg });
+      if (precioPorLbCentavos <= 0) throw Object.assign(new Error(t('El precio por libra debe ser mayor que cero.')), { campo: precioLb });
     }
     const claseFiscal = tarjeta.querySelector(`input[name="fiscal-${solicitud.id}"]:checked`)?.value;
     if (!claseFiscal) throw Object.assign(new Error(t('Elige la clase fiscal: gravado o tasa cero.')), { campo: fiscal.querySelector('input') });
-    const { producto, promesa } = aprobarAlta(solicitud, { precioCentavos, precioPorKgCentavos, claseFiscal }, personal);
+    const { producto, promesa } = aprobarAlta(solicitud, { precioCentavos, precioPorLbCentavos, claseFiscal }, personal);
     promesa.catch(() => {});
     const resultado = await esperarConfirmacion(promesa, 8000);
     avisar(t('«{nombre}» agregado al catálogo a {precio}{pendiente}.', {
@@ -157,9 +158,9 @@ function tarjetaBaja(solicitud) {
 
   obtenerProducto(solicitud.productoId).then((producto) => {
     if (!producto) return;
-    const porPeso = producto.unidadVenta === 'peso' && producto.precioPorKgCentavos;
+    const porLibra = producto.unidadVenta === 'peso' ? precioPorLibra(producto) : null;
     datos.prepend(
-      ...dato(t('Precio'), `${porPeso ? `${formatearPrecio(producto.precioPorKgCentavos)}/kg` : formatearPrecio(producto.precioCentavos)} ${indicadorFiscal(producto.claseFiscal)}`),
+      ...dato(t('Precio'), `${porLibra ? `${formatearPrecio(porLibra)}/lb` : formatearPrecio(producto.precioCentavos)} ${indicadorFiscal(producto.claseFiscal)}`),
       ...dato(t('Código'), [producto.upc, producto.plu ? `PLU ${producto.plu}` : null].filter(Boolean).join(' · ') || t('Sin código')),
       ...dato(t('Tiendas'), nombreTiendas(producto.tiendas)),
     );

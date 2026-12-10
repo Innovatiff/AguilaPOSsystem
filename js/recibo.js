@@ -9,7 +9,7 @@
  * el idioma elegido en esta computadora (js/idioma.js); los datos (tienda,
  * productos, personas, departamentos) van como se escribieron.
  */
-import { formatearMonto, formatearPeso, formatearPorcentaje, nombreMetodo, METODOS_PAGO, digitosFolio } from './ticket.js';
+import { formatearMonto, formatearPorcentaje, nombreMetodo, METODOS_PAGO, digitosFolio, textoPesoDeLinea, porUnidadDePeso } from './ticket.js';
 import { svgCode128C } from './code128.js';
 import { formatearDuracion, milisDe, nombreMovimiento, ventasNetas } from './turnos.js';
 import { t, tc, traducirTexto } from './idioma.js';
@@ -85,10 +85,12 @@ export function reciboVenta(venta, { tienda = null, config = {}, copia = false }
     const nombre = [nombreDeLinea(l, config.departamentos), l.presentacion].filter(Boolean).join(' ');
     bloque.append(el('div', 'recibo__desc', nombre));
     const detalle = l.unidad === 'peso'
-      ? `${formatearPeso(l.pesoGramos)} × ${importe(l.precioUnitarioCentavos)}/kg`
+      ? `${textoPesoDeLinea(l)} × ${importe(l.precioUnitarioCentavos)}${porUnidadDePeso(l)}`
       : `${l.cantidad} × ${importe(l.precioUnitarioCentavos)}`;
     const montoLinea = l.importeCentavos + l.descuentoCentavos;
     bloque.append(fila(detalle, `${importe(montoLinea)} ${l.claseFiscal === 'gravado' ? 'T' : ' '}`, 'recibo__fila--linea'));
+    // Peso tecleado (no leído de la báscula): el recibo lo dice.
+    if (l.pesoManual === true) bloque.append(fila(`  ${t('PESO MANUAL')}`, '', 'recibo__fila--nota'));
     if (l.precioOriginalCentavos !== null && l.precioOriginalCentavos !== undefined) {
       bloque.append(fila(`  ${t('Precio cambiado (era {precio})', { precio: importe(l.precioOriginalCentavos) })}`, '', 'recibo__fila--nota'));
     }

@@ -168,7 +168,7 @@ function tokens(nombre, marca) {
 /** Catálogo pequeño y realista: se usa en varios escenarios. */
 async function sembrarCatalogoDemo() {
   await sembrarProducto('p-tajin', { upc: '633148100013', nombre: 'CLASICO', marca: 'TAJIN', presentacion: '142g', precioCentavos: 499, tiendas: ['talbot', 'erie'], tokensBusqueda: tokens('CLASICO', 'TAJIN') });
-  await sembrarProducto('p-chile', { nombre: 'CHILE GUAJILLO', unidadVenta: 'peso', precioCentavos: 500, precioPorKgCentavos: 1099, claseFiscal: 'tasaCero', tiendas: ['talbot'], tokensBusqueda: tokens('CHILE GUAJILLO') });
+  await sembrarProducto('p-chile', { nombre: 'CHILE GUAJILLO', unidadVenta: 'peso', precioCentavos: 500, precioPorLbCentavos: 1099, claseFiscal: 'tasaCero', tiendas: ['talbot'], tokensBusqueda: tokens('CHILE GUAJILLO') });
   await sembrarProducto('p-coca', { upc: '049000006346', nombre: 'COCA COLA', marca: 'COCA-COLA', presentacion: '355mL', precioCentavos: 199, tiendas: ['talbot', 'erie'], tokensBusqueda: tokens('COCA COLA', 'COCA-COLA') });
   await sembrarProducto('p-maseca', { upc: '074734040014', nombre: 'HARINA DE MAIZ', marca: 'MASECA', presentacion: '1.8kg', precioCentavos: 549, claseFiscal: 'tasaCero', tiendas: ['talbot', 'erie'], ultimoPrecioImpresoCentavos: 549, fechaUltimaImpresion: '2026-09-20', tokensBusqueda: tokens('HARINA DE MAIZ', 'MASECA') });
 }

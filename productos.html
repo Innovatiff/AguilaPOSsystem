@@ -37,6 +37,10 @@
     </div>
     <p class="pista"><kbd>Enter</kbd> abre · <kbd>↓</kbd> <kbd>↑</kbd> recorre la lista · <kbd>Av Pág</kbd> <kbd>Re Pág</kbd> cambian de página · <kbd>/</kbd> vuelve al buscador · <kbd>Esc</kbd> cierra</p>
     <p id="estado-catalogo" class="nota">Cargando catálogo…</p>
+    <div id="aviso-libras" class="mensaje mensaje--aviso oferta" hidden>
+      <span id="aviso-libras-texto"></span>
+      <button id="btn-pasar-libras" class="boton" type="button">Pasar a precio por libra</button>
+    </div>
 
     <div id="oferta-crear" class="mensaje mensaje--ok oferta" hidden>
       <span>No hay ningún producto con el UPC <b id="oferta-upc"></b>.</span>
@@ -113,9 +117,10 @@
               <label for="f-precio">Precio ($) *</label>
               <input id="f-precio" inputmode="decimal" required autocomplete="off" placeholder="4.99">
             </div>
-            <div class="campo" id="campo-kilo" hidden>
-              <label for="f-precio-kg">Precio por kilo ($/kg) *</label>
-              <input id="f-precio-kg" inputmode="decimal" autocomplete="off" placeholder="15.99">
+            <div class="campo" id="campo-libra" hidden>
+              <label for="f-precio-lb">Precio por libra ($/lb) *</label>
+              <input id="f-precio-lb" inputmode="decimal" autocomplete="off" placeholder="2.99">
+              <span class="nota" id="nota-libra" hidden></span>
             </div>
             <div class="campo campo--ancho" id="nota-precio" hidden>
               <span class="nota">El precio y la unidad de venta solo los cambia un administrador. Lo demás sí se puede editar.</span>

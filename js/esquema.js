@@ -9,10 +9,15 @@ export const UNIDADES_VENTA = Object.freeze(['pieza', 'peso']);
 export const CLASES_FISCALES = Object.freeze(['gravado', 'tasaCero']);
 export const ROLES = Object.freeze(['admin', 'empleado']);
 
-/** Campos de products/{id}, en el orden del esquema. Ni uno más. */
+/**
+ * Campos de products/{id}, en el orden del esquema. Ni uno más.
+ * Por peso se vende por libra (precioPorLbCentavos); precioPorKgCentavos es
+ * el precio por kilo de los productos de antes, hasta que se pasan a libras.
+ * Los productos de antes tampoco traen precioPorLbCentavos: cuenta como null.
+ */
 export const CAMPOS_PRODUCTO = Object.freeze([
   'upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion',
-  'precioCentavos', 'unidadVenta', 'precioPorKgCentavos', 'claseFiscal',
+  'precioCentavos', 'unidadVenta', 'precioPorLbCentavos', 'precioPorKgCentavos', 'claseFiscal',
   'tiendas', 'existencias', 'costoCentavos', 'proveedor', 'activo',
   'ultimoPrecioImpresoCentavos', 'fechaUltimaImpresion', 'tokensBusqueda',
   'creadoEn', 'actualizadoEn', 'actualizadoPor',
@@ -34,7 +39,7 @@ export const LONGITUD_MINIMA_TOKEN = 3;
 /** Campos que el personal edita desde la pantalla de productos. */
 export const CAMPOS_EDITABLES = Object.freeze([
   'upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion',
-  'precioCentavos', 'unidadVenta', 'precioPorKgCentavos', 'claseFiscal',
+  'precioCentavos', 'unidadVenta', 'precioPorLbCentavos', 'precioPorKgCentavos', 'claseFiscal',
   'tiendas', 'proveedor', 'activo',
 ]);
 
@@ -211,9 +216,16 @@ export function validarProducto(p) {
   if (!UNIDADES_VENTA.includes(p.unidadVenta)) errores.push(t('La unidad de venta debe ser "pieza" o "peso"'));
   if (p.unidadVenta === 'pieza') {
     if (!(esEntero(p.precioCentavos) && p.precioCentavos > 0)) errores.push(t('Un producto por pieza necesita precio mayor que cero'));
-    if (p.precioPorKgCentavos !== null) errores.push(t('Un producto por pieza no lleva precio por kilo'));
+    if (p.precioPorLbCentavos !== null || p.precioPorKgCentavos !== null) errores.push(t('Un producto por pieza no lleva precio por libra'));
   }
-  if (p.unidadVenta === 'peso' && !(esEntero(p.precioPorKgCentavos) && p.precioPorKgCentavos > 0)) errores.push(t('Un producto por peso necesita precio por kilo en centavos, mayor que cero'));
+  if (p.unidadVenta === 'peso') {
+    // Por libra; o, en los de antes, por kilo. Uno de los dos, nunca ambos.
+    const porLibra = esEntero(p.precioPorLbCentavos) && p.precioPorLbCentavos > 0 && p.precioPorLbCentavos <= LIMITES.precioCentavosMaximo;
+    const porKilo = esEntero(p.precioPorKgCentavos) && p.precioPorKgCentavos > 0;
+    if (!(porLibra ? p.precioPorKgCentavos === null : p.precioPorLbCentavos === null && porKilo)) {
+      errores.push(t('Un producto por peso necesita precio por libra en centavos, mayor que cero'));
+    }
+  }
   if (!CLASES_FISCALES.includes(p.claseFiscal)) errores.push(t('La clase fiscal debe ser "gravado" o "tasaCero"'));
   if (!(Array.isArray(p.tiendas) && p.tiendas.length <= LIMITES.tiendasMaximo && p.tiendas.every((id) => typeof id === 'string' && id !== ''))) errores.push(t('Las tiendas deben ser una lista de identificadores'));
   if (!(p.existencias === null || esEntero(p.existencias))) errores.push(t('Las existencias deben ser un entero o null'));
@@ -253,6 +265,7 @@ export function armarProducto(datos, usuario) {
     presentacion: String(datos.presentacion ?? '').trim(),
     precioCentavos: datos.precioCentavos,
     unidadVenta,
+    precioPorLbCentavos: unidadVenta === 'peso' ? (datos.precioPorLbCentavos ?? null) : null,
     precioPorKgCentavos: unidadVenta === 'peso' ? (datos.precioPorKgCentavos ?? null) : null,
     claseFiscal: datos.claseFiscal,
     tiendas: Array.isArray(datos.tiendas) ? [...datos.tiendas] : [],

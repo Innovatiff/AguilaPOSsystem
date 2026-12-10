@@ -18,7 +18,7 @@
  *                    { tipo: 'adios' }            la caja se cerró o recargó
  *   pantalla → caja: { tipo: 'hola' }             recién abierta: pide el estado actual
  */
-import { formatearMonto, formatearPeso, formatearPorcentaje, redondearEfectivo, nombreMetodo } from './ticket.js';
+import { formatearMonto, formatearPorcentaje, redondearEfectivo, nombreMetodo, textoPesoDeLinea, porUnidadDePeso, pesoDeLinea } from './ticket.js';
 import { t, idioma, traducirTexto } from './idioma.js';
 import { nombreDeLinea } from './config-pos.js';
 
@@ -61,12 +61,12 @@ export function lineaCliente(l, departamentos = []) {
     id: l.id,
     nombre: [nombreDeLinea(l, departamentos), l.presentacion].filter((x) => typeof x === 'string' && x.trim() !== '').join(' '),
     detalle: peso
-      ? `${formatearPeso(l.pesoGramos)} × ${dinero(l.precioUnitarioCentavos)}/kg`
+      ? `${textoPesoDeLinea(l)} × ${dinero(l.precioUnitarioCentavos)}${porUnidadDePeso(l)}`
       : `${l.cantidad} × ${dinero(l.precioUnitarioCentavos)}`,
     importe: dinero(l.importeCentavos),
     antes: l.descuentoCentavos > 0 ? dinero(l.importeBrutoCentavos) : null,
     descuento: l.descuentoCentavos > 0 ? t('Descuento {descuento}', { descuento: describirDescuento(l.descuento) ?? '' }).trim() : null,
-    negativa: (l.cantidad ?? 0) < 0 || (l.pesoGramos ?? 0) < 0,
+    negativa: (l.cantidad ?? 0) < 0 || (peso && (pesoDeLinea(l) ?? 0) < 0),
   };
 }
 

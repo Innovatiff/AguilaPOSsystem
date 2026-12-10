@@ -283,6 +283,18 @@ describe('existencias: ajuste rápido de la tienda y la bodega', () => {
     assert.deepEqual(movimientosDeVenta(devolucion, producto), [{ producto: 'p-tortillas', linea: 0, cantidad: -1 }, { producto: 'p-poblano', linea: 1, cantidad: -500 }]);
     assert.deepEqual(movimientosDeVenta({ lineas: [linea({ productoId: 'p-poblano', cantidad: 1 })] }, (id) => (id === 'p-poblano' ? CHILES : null)), [], 'por peso sin precio por kilo: no se sabe cuánto');
   });
+  it('lo vendido por libra baja en gramos (1 lb = 453.59237 g)', () => {
+    const porLibra = { ...CHILES, precioPorLbCentavos: 997, precioPorKgCentavos: null };
+    const producto = (id) => (id === 'p-poblano' ? porLibra : null);
+    const linea = (extra) => ({ productoId: 'p-poblano', unidad: 'peso', cantidad: null, pesoGramos: null, pesoMilesimasLb: null, precioUnitarioCentavos: 997, ...extra });
+    const venta = { tipo: 'venta', lineas: [linea({ pesoMilesimasLb: 2000 }), linea({ pesoMilesimasLb: 1234 })] };
+    assert.deepEqual(movimientosDeVenta(venta, producto), [{ producto: 'p-poblano', linea: 0, cantidad: 907 + 560 }]); // 907.18 g + 559.73 g
+    const devolucion = { tipo: 'devolucion', lineas: [linea({ pesoMilesimasLb: -1000 })] };
+    assert.deepEqual(movimientosDeVenta(devolucion, producto), [{ producto: 'p-poblano', linea: 0, cantidad: -454 }]);
+    // Etiqueta de balanza de $19.94 a $9.97/lb = 2 lb = 907 g
+    const etiqueta = { tipo: 'venta', lineas: [linea({ unidad: 'pieza', cantidad: 1, precioUnitarioCentavos: 1994 })] };
+    assert.deepEqual(movimientosDeVenta(etiqueta, producto), [{ producto: 'p-poblano', linea: 0, cantidad: 907 }]);
+  });
   it('un movimiento cuenta solo donde hay existencias y si pasó después del último conteo de ese lugar', () => {
     const e = { enTienda: { total: 40, contadoEn: marca(1000) } };
     assert.equal(cuentaDesdeConteo(e, 'enTienda', 2000), true, 'vendido después del conteo');

@@ -5,7 +5,7 @@
  */
 import { h } from './dom.js';
 import { t, tc, locale, diaYHora } from './idioma.js';
-import { formatearMonto, formatearPeso, nombreMetodo, claveDia } from './ticket.js';
+import { formatearMonto, nombreMetodo, claveDia, textoPesoDeLinea, porUnidadDePeso } from './ticket.js';
 import { nombreDeLinea } from './config-pos.js';
 import { milisDe, formatearDuracion } from './turnos.js';
 import { reciboVenta, imprimir, fechaHora } from './recibo.js';
@@ -213,8 +213,8 @@ export function abrirTicket(venta, { tienda = null, config = {}, alVerTurno = nu
       h('td', null, nombreDeLinea(l, config.departamentos), l.presentacion ? h('span', { class: 'secundario', text: l.presentacion }) : null,
         l.precioOriginalCentavos !== null && l.precioOriginalCentavos !== undefined ? h('span', { class: 'secundario', text: t('Precio cambiado (era {precio})', { precio: dinero(l.precioOriginalCentavos) }) }) : null,
         l.departamento ? h('span', { class: 'secundario', text: tc('linea', 'Venta libre por departamento') }) : null),
-      h('td', { class: 'num', text: l.unidad === 'peso' ? formatearPeso(l.pesoGramos) : String(l.cantidad) }),
-      h('td', { class: 'num', text: `${dinero(l.precioUnitarioCentavos)}${l.unidad === 'peso' ? '/kg' : ''}` }),
+      h('td', { class: 'num', text: l.unidad === 'peso' ? `${textoPesoDeLinea(l)}${l.pesoManual === true ? ` (${t('manual')})` : ''}` : String(l.cantidad) }),
+      h('td', { class: 'num', text: `${dinero(l.precioUnitarioCentavos)}${l.unidad === 'peso' ? porUnidadDePeso(l) : ''}` }),
       h('td', { class: 'num', text: l.descuentoCentavos + l.descuentoTicketCentavos ? dinero(-(l.descuentoCentavos + l.descuentoTicketCentavos)) : '' }),
       h('td', { class: 'num', text: `${dinero(l.netoCentavos)}${l.claseFiscal === 'gravado' ? ' T' : ''}` })))));
 

@@ -4,10 +4,12 @@ import {
   puntosBaseDesdeTexto, formatearPorcentaje, formatearMonto, lineaDeProducto, lineaDeDepartamento, importeBruto,
   lineaAcumulable, calcularTicket, estadoCobro, registrarPago, armarVenta, validarVenta, requiereAutorizacion,
   folioVenta, digitosFolio, folioDesdeTexto, claveDia, interpretarCodigoBalanza, TASA_HST_BP, CAMPOS_VENTA,
+  milesimasLbDesdeTexto, formatearLibras, gramosDesdeMilesimasLb, precioLbDesdeKg, precioPorLibra,
+  lineaEnLibras, pesoDeLinea, textoPesoDeLinea, porUnidadDePeso,
 } from '../../js/ticket.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', plu: null, nombre: 'Clasico', marca: 'Tajin', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', precioPorKgCentavos: null, claseFiscal: 'gravado' };
-const AGUACATE = { id: 'p-aguacate', upc: null, plu: '4225', nombre: 'Aguacate', marca: null, presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' };
+const AGUACATE = { id: 'p-aguacate', upc: null, plu: '4225', nombre: 'Aguacate', marca: null, presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' };
 const ABARROTES = { id: 'abarrotes', nombre: 'Abarrotes', claseFiscal: 'tasaCero' };
 
 /** Cobra un ticket y arma la venta con datos de caja de prueba. */
@@ -61,6 +63,35 @@ describe('lo que teclea la cajera', () => {
     assert.equal(formatearPeso(-500), '-0.500 kg');
   });
 
+  it('lee pesos en libras sin flotantes', () => {
+    assert.equal(milesimasLbDesdeTexto('1.25'), 1250);
+    assert.equal(milesimasLbDesdeTexto('1,250'), 1250);
+    assert.equal(milesimasLbDesdeTexto('.5'), 500);
+    assert.equal(milesimasLbDesdeTexto('2'), 2000);
+    assert.equal(milesimasLbDesdeTexto('1.005 lb'), 1005);
+    assert.equal(milesimasLbDesdeTexto('12.345lbs'), 12345);
+    assert.equal(milesimasLbDesdeTexto('99.999'), 99999);
+    for (const malo of ['', '.', '0', '0.000', '1.2345', 'abc', '100', '-1', '1.5 kg']) assert.throws(() => milesimasLbDesdeTexto(malo), malo);
+    assert.equal(formatearLibras(1234), '1.234 lb');
+    assert.equal(formatearLibras(-500), '-0.500 lb');
+    assert.equal(formatearLibras(12005), '12.005 lb');
+  });
+
+  it('convierte libras y kilos en enteros (1 lb = 453.59237 g)', () => {
+    assert.equal(gramosDesdeMilesimasLb(1000), 454); // 453.59 g
+    assert.equal(gramosDesdeMilesimasLb(2205), 1000); // 1000.17 g
+    assert.equal(gramosDesdeMilesimasLb(-1000), -454);
+    assert.equal(gramosDesdeMilesimasLb(99999), 45359); // 45 358.78 g
+    assert.equal(precioLbDesdeKg(549), 249); // $5.49/kg = $2.4902/lb
+    assert.equal(precioLbDesdeKg(1599), 725); // $15.99/kg = $7.2529/lb
+    assert.equal(precioLbDesdeKg(9999999), 4535923); // 4 535 923.25
+    assert.equal(precioPorLibra({ precioPorLbCentavos: 299, precioPorKgCentavos: null }), 299);
+    assert.equal(precioPorLibra({ precioPorKgCentavos: 549 }), 249, 'los de antes: el de kilo convertido');
+    assert.equal(precioPorLibra({ precioPorKgCentavos: 1 }), 1, 'nunca menos de un centavo');
+    assert.equal(precioPorLibra({ precioPorLbCentavos: null, precioPorKgCentavos: null }), null);
+    assert.equal(precioPorLibra({ precioPorLbCentavos: 0 }), null);
+  });
+
   it('lee cantidades, porcentajes y formatea montos con signo', () => {
     assert.equal(cantidadDesdeTexto('3'), 3);
     assert.throws(() => cantidadDesdeTexto('0'));
@@ -84,15 +115,61 @@ describe('líneas', () => {
     const tajin = lineaDeProducto(TAJIN, { cantidad: 2 });
     assert.equal(tajin.nombre, 'Tajin Clasico');
     assert.equal(importeBruto(tajin), 998);
-    const aguacate = lineaDeProducto(AGUACATE, { pesoGramos: 1250 });
+    const aguacate = lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 });
     assert.equal(aguacate.unidad, 'peso');
     assert.equal(aguacate.precioUnitarioCentavos, 549);
-    assert.equal(importeBruto(aguacate), 686); // 1.25 kg × 5.49 = 6.8625
+    assert.equal(importeBruto(aguacate), 686); // 1.25 lb × 5.49 = 6.8625
+    assert.equal(aguacate.pesoMilesimasLb, 1250);
+    assert.equal(aguacate.pesoGramos, null);
+    assert.equal(aguacate.pesoManual, false);
     assert.throws(() => lineaDeProducto(AGUACATE), /peso/);
+    assert.throws(() => lineaDeProducto(AGUACATE, { pesoMilesimasLb: 0 }), /peso/);
     const varios = lineaDeDepartamento(ABARROTES, 350, { upc: '012345678905' });
     assert.equal(varios.departamento, 'abarrotes');
     assert.equal(varios.upc, '012345678905');
     assert.throws(() => lineaDeDepartamento(ABARROTES, 0));
+  });
+
+  it('por peso: libras con el precio por libra, o el de kilo convertido en los de antes', () => {
+    const platano = lineaDeProducto({ ...AGUACATE, nombre: 'Platano', precioPorLbCentavos: 69 }, { pesoMilesimasLb: 2346, pesoManual: true });
+    assert.equal(platano.precioUnitarioCentavos, 69);
+    assert.equal(importeBruto(platano), 162); // 2.346 lb × 0.69 = 1.61874
+    assert.equal(platano.pesoManual, true);
+    assert.ok(lineaEnLibras(platano));
+    assert.equal(textoPesoDeLinea(platano), '2.346 lb');
+    assert.equal(porUnidadDePeso(platano), '/lb');
+    const deKilo = lineaDeProducto({ ...AGUACATE, precioPorLbCentavos: null, precioPorKgCentavos: 549 }, { pesoMilesimasLb: 1000 });
+    assert.equal(deKilo.precioUnitarioCentavos, 249);
+    assert.equal(importeBruto(deKilo), 249);
+    assert.throws(() => lineaDeProducto({ ...AGUACATE, precioPorLbCentavos: null }, { pesoMilesimasLb: 1000 }), /precio/);
+    const devolucion = lineaDeProducto(AGUACATE, { pesoMilesimasLb: -1250 });
+    assert.equal(importeBruto(devolucion), -686);
+  });
+
+  it('las líneas de antes, en kilos, se siguen calculando y mostrando igual', () => {
+    const vieja = { ...lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1 }), pesoMilesimasLb: undefined, pesoGramos: 1250, pesoManual: undefined };
+    assert.ok(!lineaEnLibras(vieja));
+    assert.equal(pesoDeLinea(vieja), 1250);
+    assert.equal(importeBruto(vieja), 686);
+    assert.equal(textoPesoDeLinea(vieja), '1.250 kg');
+    assert.equal(porUnidadDePeso(vieja), '/kg');
+    const t = calcularTicket([vieja]);
+    assert.equal(t.articulos, 1);
+    const venta = vender(t, [registrarPago(t.totalCentavos, [], { metodo: 'debito' }).pago]);
+    assert.equal(venta.lineas[0].pesoGramos, 1250);
+    assert.equal(venta.lineas[0].pesoMilesimasLb, null);
+    assert.deepEqual(validarVenta(venta), []);
+  });
+
+  it('venta libre por peso: departamento, libras y precio por libra', () => {
+    const libre = lineaDeDepartamento(ABARROTES, 299, { pesoMilesimasLb: 1500 });
+    assert.equal(libre.unidad, 'peso');
+    assert.equal(libre.cantidad, null);
+    assert.equal(libre.departamento, 'abarrotes');
+    assert.equal(importeBruto(libre), 449); // 1.5 lb × 2.99 = 4.485
+    assert.equal(calcularTicket([libre]).articulos, 1);
+    assert.throws(() => lineaDeDepartamento(ABARROTES, 299, { pesoMilesimasLb: 0 }), /peso/);
+    assert.equal(lineaDeDepartamento(ABARROTES, 299).unidad, 'pieza');
   });
 
   it('suma piezas a la última línea solo si es el mismo producto sin cambios', () => {
@@ -106,7 +183,7 @@ describe('líneas', () => {
 
 describe('totales del ticket', () => {
   it('calcula el HST una vez sobre la base gravada', () => {
-    const t = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoGramos: 1250 })]);
+    const t = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })]);
     assert.equal(t.brutoCentavos, 1684);
     assert.equal(t.subtotalCentavos, 1684);
     assert.equal(t.baseGravadaCentavos, 998);
@@ -119,12 +196,12 @@ describe('totales del ticket', () => {
 
   it('aplica descuentos de línea y de ticket antes del impuesto', () => {
     const tajin = { ...lineaDeProducto(TAJIN, { cantidad: 2 }), descuento: { tipo: 'porcentaje', puntosBase: 1000 } };
-    const conLinea = calcularTicket([tajin, lineaDeProducto(AGUACATE, { pesoGramos: 1250 })]);
+    const conLinea = calcularTicket([tajin, lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })]);
     assert.equal(conLinea.descuentoLineasCentavos, 100); // 99.8
     assert.equal(conLinea.subtotalCentavos, 1584);
     assert.equal(conLinea.impuestoCentavos, 117); // 898 × 13 % = 116.74
 
-    const conTicket = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoGramos: 1250 })], { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } });
+    const conTicket = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })], { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } });
     assert.equal(conTicket.descuentoTicketCentavos, 168);
     assert.deepEqual(conTicket.lineas.map((l) => l.descuentoTicketCentavos), [100, 68]);
     assert.equal(conTicket.baseGravadaCentavos, 898);
@@ -148,7 +225,7 @@ describe('totales del ticket', () => {
 });
 
 describe('cobro', () => {
-  const ticket = () => calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoGramos: 1250 })]); // 18.14
+  const ticket = () => calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })]); // 18.14
 
   it('efectivo: redondea a 5 ¢, calcula el cambio y guarda el redondeo', () => {
     const t = ticket();
@@ -222,14 +299,17 @@ describe('cobro', () => {
 });
 
 describe('documento de venta', () => {
-  const t = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoGramos: 1250 })]);
+  const t = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })]);
   const venta = vender(t, [registrarPago(t.totalCentavos, [], { metodo: 'debito' }).pago]);
 
   it('lleva exactamente los campos del esquema (registradoEn lo pone el servidor)', () => {
     assert.deepEqual(Object.keys(venta).sort(), CAMPOS_VENTA.filter((c) => c !== 'registradoEn').sort());
     assert.equal(venta.tipo, 'venta');
-    assert.equal(venta.lineas[1].pesoGramos, 1250);
+    assert.equal(venta.lineas[1].pesoMilesimasLb, 1250);
+    assert.equal(venta.lineas[1].pesoGramos, null);
+    assert.equal(venta.lineas[1].pesoManual, false);
     assert.equal(venta.lineas[1].cantidad, null);
+    assert.equal(venta.lineas[0].pesoMilesimasLb, null);
     assert.ok(!requiereAutorizacion(venta));
   });
 
@@ -240,6 +320,22 @@ describe('documento de venta', () => {
     const lineas = venta.lineas.map((l, i) => (i === 0 ? { ...l, importeCentavos: 1 } : l));
     assert.match(validarVenta({ ...venta, lineas }).join(' '), /Línea 1/);
     assert.match(validarVenta({ ...venta, tipo: 'devolucion' }).join(' '), /devolución/);
+  });
+
+  it('una línea por peso lleva libras o gramos, uno solo y entero', () => {
+    const con = (cambio) => ({ ...venta, lineas: venta.lineas.map((l, i) => (i === 1 ? { ...l, ...cambio } : l)) });
+    assert.deepEqual(validarVenta(con({})), []);
+    assert.match(validarVenta(con({ pesoGramos: 567 })).join(' '), /Línea 2: peso/);
+    assert.match(validarVenta(con({ pesoMilesimasLb: null })).join(' '), /Línea 2: peso/);
+    assert.match(validarVenta(con({ pesoMilesimasLb: 1.25 })).join(' '), /Línea 2: peso/);
+    assert.match(validarVenta(con({ pesoMilesimasLb: 1251 })).join(' '), /no cuadra/);
+  });
+
+  it('guarda si el peso se tecleó (peso manual)', () => {
+    const t2 = calcularTicket([lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250, pesoManual: true })]);
+    const v2 = vender(t2, [registrarPago(t2.totalCentavos, [], { metodo: 'debito' }).pago]);
+    assert.equal(v2.lineas[0].pesoManual, true);
+    assert.deepEqual(validarVenta(v2), []);
   });
 });
 

@@ -6,7 +6,7 @@ import {
 } from '../../js/turnos.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', nombre: 'Clasico', marca: 'Tajin', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' };
-const AGUACATE = { id: 'p-aguacate', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' };
+const AGUACATE = { id: 'p-aguacate', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' };
 const CARNE = { id: 'carniceria', nombre: 'Carnicería', claseFiscal: 'tasaCero' };
 
 const turno = { fondoInicialCentavos: 15000, abiertoEn: new Date(2026, 10, 2, 8, 2), cerradoEn: null };
@@ -23,7 +23,7 @@ function venta(lineas, metodo, monto, extra = {}, hora = 9) {
 
 describe('resumen del turno', () => {
   const ventas = [
-    venta([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoGramos: 1250 })], 'efectivo', 2000, {}, 9), // 18.14 → 18.15
+    venta([lineaDeProducto(TAJIN, { cantidad: 2 }), lineaDeProducto(AGUACATE, { pesoMilesimasLb: 1250 })], 'efectivo', 2000, {}, 9), // 18.14 → 18.15
     venta([lineaDeDepartamento(CARNE, 1250, { cantidad: 1 })], 'debito', 0, {}, 9), // 12.50
     venta([lineaDeProducto(TAJIN, { cantidad: -1 })], 'efectivo', 0, { tipo: 'devolucion', autorizacion: 'a1', autorizadoPor: 'admin' }, 11), // −5.64 → −5.65
   ];
@@ -63,13 +63,14 @@ describe('resumen del turno', () => {
     assert.deepEqual([r.lineasAnuladas, r.lineasAnuladasCentavos], [1, 299]);
   });
 
-  it('acumula por hora, por departamento y por producto (piezas y gramos)', () => {
+  it('acumula por hora, por departamento y por producto (piezas y libras)', () => {
     assert.deepEqual(r.porHora['09'], { ventas: 2, totalCentavos: 1814 + 1250 });
     assert.deepEqual(r.porHora['11'], { ventas: 0, totalCentavos: -564 });
     assert.deepEqual(r.porDepartamento.carniceria, { nombre: 'Carnicería', netoCentavos: 1250, articulos: 1 });
     assert.equal(r.productos['p_p-tajin'].cantidad, 1);
     assert.equal(r.productos['p_p-tajin'].netoCentavos, 998 - 499);
-    assert.equal(r.productos['p_p-aguacate'].pesoGramos, 1250);
+    assert.equal(r.productos['p_p-aguacate'].pesoMilesimasLb, 1250);
+    assert.equal(r.productos['p_p-aguacate'].pesoGramos, 0);
     assert.equal(r.minutos, 8 * 60 + 13);
   });
 

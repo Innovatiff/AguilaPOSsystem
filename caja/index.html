@@ -36,6 +36,7 @@
     <symbol id="i-cerrar" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
     <symbol id="i-pantalla" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 20h8M12 16v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-flecha" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bascula" viewBox="0 0 24 24"><path d="M4 7.5h16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M12 7.5v4" stroke="currentColor" stroke-width="2.2"/><rect x="3" y="11.5" width="18" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 16h7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   </svg>
 
   <header class="barra" id="barra">
@@ -43,6 +44,7 @@
     <div class="barra__caja" id="barra-caja"></div>
     <div class="barra__cajera" id="barra-cajera" hidden></div>
     <div class="barra__espacio"></div>
+    <button class="estado-bascula" id="barra-bascula" type="button" data-estado="aviso" hidden><svg class="icono"><use href="#i-bascula"/></svg><span id="barra-bascula-texto"></span></button>
     <div class="estado-red" id="barra-estado" data-estado="conectando"><span class="estado-red__punto"></span><span id="barra-estado-texto">Conectando…</span></div>
     <div class="barra__reloj" id="barra-reloj">--:--</div>
     <button id="btn-bloquear" class="barra__boton" type="button" hidden>

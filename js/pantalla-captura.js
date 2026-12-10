@@ -344,7 +344,7 @@ function leerFormulario() {
   if (pideAlAdmin) {
     return {
       upc, plu: null, nombre, marca: campos.marca.value, descriptor: null, presentacion: campos.presentacion.value,
-      precioCentavos: null, unidadVenta: 'pieza', precioPorKgCentavos: null, claseFiscal: null, proveedor: null,
+      precioCentavos: null, unidadVenta: 'pieza', precioPorLbCentavos: null, precioPorKgCentavos: null, claseFiscal: null, proveedor: null,
     };
   }
   let interpretado;
@@ -365,6 +365,7 @@ function leerFormulario() {
     presentacion: campos.presentacion.value,
     precioCentavos: interpretado.centavos,
     unidadVenta: 'pieza',
+    precioPorLbCentavos: null,
     precioPorKgCentavos: null,
     claseFiscal,
     proveedor: null,
@@ -385,7 +386,7 @@ function guardar() {
   if (modo === 'corregir' && corrigiendo) {
     const base = catalogo.get(corrigiendo.id) ?? corrigiendo;
     const precio = pideAlAdmin ? { precioCentavos: base.precioCentavos, claseFiscal: base.claseFiscal } : {};
-    const preparado = armarProducto({ ...datos, ...precio, tiendas: base.tiendas, activo: base.activo, ultimoPrecioImpresoCentavos: base.ultimoPrecioImpresoCentavos, fechaUltimaImpresion: base.fechaUltimaImpresion, descriptor: base.descriptor, proveedor: base.proveedor, plu: base.plu, unidadVenta: base.unidadVenta, precioPorKgCentavos: base.precioPorKgCentavos }, personal.usuario);
+    const preparado = armarProducto({ ...datos, ...precio, tiendas: base.tiendas, activo: base.activo, ultimoPrecioImpresoCentavos: base.ultimoPrecioImpresoCentavos, fechaUltimaImpresion: base.fechaUltimaImpresion, descriptor: base.descriptor, proveedor: base.proveedor, plu: base.plu, unidadVenta: base.unidadVenta, precioPorLbCentavos: base.precioPorLbCentavos ?? null, precioPorKgCentavos: base.precioPorKgCentavos ?? null }, personal.usuario);
     const errores = validarProducto({ ...preparado, creadoEn: {}, actualizadoEn: {} });
     if (errores.length > 0) {
       mostrarBanner('error', errores.join(' '));

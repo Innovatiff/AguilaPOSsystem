@@ -187,7 +187,7 @@ function configEnPantalla() {
 function ventaDeMuestra(config) {
   const demo = [
     lineaDeProducto({ id: 'demo-1', upc: '633148100013', nombre: 'Clásico', marca: 'Tajín', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' }, { cantidad: 2 }),
-    lineaDeProducto({ id: 'demo-2', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' }, { pesoGramos: 1250 }),
+    lineaDeProducto({ id: 'demo-2', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 249, precioPorKgCentavos: null, claseFiscal: 'tasaCero' }, { pesoMilesimasLb: 1250 }),
     lineaDeDepartamento(config.departamentos[0], 350),
   ];
   const calculo = calcularTicket(demo, { tasaImpuestoBP: config.tasaImpuestoBP });

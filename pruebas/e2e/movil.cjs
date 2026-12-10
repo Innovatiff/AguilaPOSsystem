@@ -76,14 +76,14 @@ async function abrirProductosAdmin(browser) {
   await empleada.page.fill('#buscar', 'guaj');
   await empleada.page.waitForSelector('#resultados button');
   const lista = await empleada.page.$$eval('#resultados button', (botones) => botones.map((b) => b.textContent.replace(/\s+/g, ' ').trim()));
-  v.ok('con dos letras o más, la búsqueda por nombre lista los productos con su precio', lista.length === 1 && /CHILE GUAJILLO.*\$10\.99\/kg/.test(lista[0]) && await empleada.page.isHidden('#tarjeta'), lista.join(' | '));
+  v.ok('con dos letras o más, la búsqueda por nombre lista los productos con su precio', lista.length === 1 && /CHILE GUAJILLO.*\$10\.99\/lb/.test(lista[0]) && await empleada.page.isHidden('#tarjeta'), lista.join(' | '));
   await empleada.page.screenshot({ path: `${c.SALIDA}/movil-consulta-lista.png` });
   await empleada.page.click('#resultados button:has-text("CHILE GUAJILLO")');
   await empleada.page.waitForSelector('#tarjeta:not([hidden])');
   tarjeta = await c.tarjetaConsulta(empleada.page);
-  v.ok('tocar un resultado muestra su precio: por kilo y sin impuesto', tarjeta.nombre === 'CHILE GUAJILLO' && tarjeta.precio === '$10.99' && tarjeta.unidad === 'por kg' && tarjeta.fiscal === 'Sin impuesto' && /Etiqueta de referencia\s*\$5\.00/.test(tarjeta.datos), JSON.stringify(tarjeta));
+  v.ok('tocar un resultado muestra su precio: por libra y sin impuesto', tarjeta.nombre === 'CHILE GUAJILLO' && tarjeta.precio === '$10.99' && tarjeta.unidad === 'por lb' && tarjeta.fiscal === 'Sin impuesto' && /Etiqueta de referencia\s*\$5\.00/.test(tarjeta.datos), JSON.stringify(tarjeta));
   // si el admin cambia el precio mientras la ficha está en pantalla, la ficha se actualiza sola (sin volver a listar)
-  await c.rest('PATCH', 'products/p-chile?updateMask.fieldPaths=precioPorKgCentavos', c.campos({ precioPorKgCentavos: 1199 }));
+  await c.rest('PATCH', 'products/p-chile?updateMask.fieldPaths=precioPorLbCentavos', c.campos({ precioPorLbCentavos: 1199 }));
   const actualizada = await empleada.page.waitForFunction(() => document.getElementById('t-precio').textContent === '$11.99', null, { timeout: 15000 }).then(() => true).catch(() => false);
   v.ok('la ficha en pantalla se actualiza cuando cambia el precio, sin reaparecer la lista', actualizada && (await empleada.page.$$('#resultados li')).length === 0, await empleada.page.textContent('#t-precio'));
   erroresTotales.push(...empleada.errores);

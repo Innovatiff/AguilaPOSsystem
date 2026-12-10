@@ -8,7 +8,9 @@
  *    gravada, ya descontada, y se redondea al centavo (mitad hacia arriba).
  *  - Pago en efectivo: el total se redondea a 5 ¢ (Canadá retiró el centavo
  *    en 2013). Con tarjeta se cobra exacto. El redondeo queda guardado.
- *  - Productos por peso: gramos enteros; importe = gramos × precio/kg ÷ 1000.
+ *  - Productos por peso: milésimas de libra enteras (lo que manda la báscula);
+ *    importe = milésimas × precio/lb ÷ 1000. Las líneas de antes, en kilos,
+ *    llevan gramos y precio por kg, y se calculan igual (gramos × precio/kg ÷ 1000).
  *  - Un ticket es venta (todo positivo) o devolución (todo negativo).
  */
 import { t, enIngles } from './idioma.js';
@@ -36,7 +38,8 @@ export const LIMITES_TICKET = Object.freeze({
   lineas: 300,
   pagos: 10,
   cantidad: 999,
-  gramos: 99999, // 99.999 kg
+  gramos: 99999, // 99.999 kg (líneas de antes, en kilos)
+  milesimasLb: 99999, // 99.999 lb
   precioCentavos: 9999999,
   nombre: 120,
 });
@@ -110,6 +113,52 @@ export function formatearPeso(gramos) {
   return `${signo}${Math.floor(absoluto / 1000)}.${String(absoluto % 1000).padStart(3, '0')} kg`;
 }
 
+/** "1.25" o "1,250" (lb) → milésimas de libra enteras, sin pasar por flotantes. Lanza si no es un peso válido. */
+export function milesimasLbDesdeTexto(texto) {
+  const limpio = String(texto ?? '').trim().replace(/\s*lbs?$/i, '').replace(',', '.');
+  const coincidencia = /^(\d{1,2})?(?:\.(\d{0,3}))?$/.exec(limpio);
+  if (!coincidencia || limpio === '' || limpio === '.') throw new Error(t('Peso no válido; escribe las libras, por ejemplo 1.250'));
+  const milesimas = Number.parseInt(coincidencia[1] ?? '0', 10) * 1000 + Number.parseInt((coincidencia[2] ?? '').padEnd(3, '0'), 10);
+  if (milesimas <= 0) throw new Error(t('El peso debe ser mayor que cero.'));
+  if (milesimas > LIMITES_TICKET.milesimasLb) throw new Error(t('El peso máximo es 99.999 lb.'));
+  return milesimas;
+}
+
+/** 1234 → "1.234 lb"; −500 → "-0.500 lb". */
+export function formatearLibras(milesimas) {
+  const signo = milesimas < 0 ? '-' : '';
+  const absoluto = Math.abs(milesimas);
+  return `${signo}${Math.floor(absoluto / 1000)}.${String(absoluto % 1000).padStart(3, '0')} lb`;
+}
+
+// Una libra son 453.59237 g exactos (definición internacional): las
+// conversiones van en enteros, × 45 359 237 ÷ 100 000 000.
+const LIBRA_EN_GRAMOS_E8 = 45359237;
+const ESCALA_E8 = 100000000;
+
+/** Milésimas de libra → gramos enteros (redondeado, con signo). Para las existencias, que van en gramos. */
+export function gramosDesdeMilesimasLb(milesimas) {
+  return dividirRedondeado(milesimas * LIBRA_EN_GRAMOS_E8, ESCALA_E8);
+}
+
+/** Precio por kilo → precio por libra, al centavo: 549 ($5.49/kg) → 249 ($2.49/lb). */
+export function precioLbDesdeKg(precioPorKgCentavos) {
+  return dividirRedondeado(precioPorKgCentavos * LIBRA_EN_GRAMOS_E8, ESCALA_E8);
+}
+
+/**
+ * Precio por libra de un producto por peso, en centavos: el del catálogo o,
+ * si todavía tiene precio por kilo (de antes), ese convertido a libras.
+ * null si no tiene ninguno.
+ */
+export function precioPorLibra(producto) {
+  const lb = producto?.precioPorLbCentavos;
+  if (Number.isSafeInteger(lb) && lb > 0) return lb;
+  const kg = producto?.precioPorKgCentavos;
+  if (Number.isSafeInteger(kg) && kg > 0) return Math.max(1, precioLbDesdeKg(kg));
+  return null;
+}
+
 /** Cantidad de piezas tecleada: entero de 1 a 999. */
 export function cantidadDesdeTexto(texto) {
   const limpio = String(texto ?? '').trim();
@@ -158,14 +207,25 @@ export function nombreDeProducto(producto) {
   return [producto.marca, producto.nombre].filter((t) => typeof t === 'string' && t.trim() !== '').join(' ').slice(0, LIMITES_TICKET.nombre);
 }
 
+/** ¿Línea por peso en libras? Las de antes, en kilos, llevan pesoGramos y precio por kg. */
+export const lineaEnLibras = (l) => l?.unidad === 'peso' && Number.isSafeInteger(l.pesoMilesimasLb);
+/** Peso de una línea por peso, en milésimas de su unidad de precio (lb, o kg en las de antes), con signo. */
+export const pesoDeLinea = (l) => (lineaEnLibras(l) ? l.pesoMilesimasLb : l.pesoGramos);
+/** "1.234 lb" (o "1.250 kg" en las líneas de antes). */
+export const textoPesoDeLinea = (l) => (lineaEnLibras(l) ? formatearLibras(l.pesoMilesimasLb) : formatearPeso(l.pesoGramos));
+/** "/lb" (o "/kg" en las líneas de antes): lo que va tras el precio unitario. */
+export const porUnidadDePeso = (l) => (lineaEnLibras(l) ? '/lb' : '/kg');
+
 /**
  * Línea a partir de un producto del catálogo.
- * Pieza: `cantidad` (entero, negativo en devoluciones). Peso: `pesoGramos`.
+ * Pieza: `cantidad` (entero, negativo en devoluciones). Peso: `pesoMilesimasLb`
+ * (milésimas de libra, negativo en devoluciones) al precio por libra, y
+ * `pesoManual` si se tecleó en vez de leerlo de la báscula.
  */
-export function lineaDeProducto(producto, { cantidad = 1, pesoGramos = null, precioCentavos = null } = {}) {
+export function lineaDeProducto(producto, { cantidad = 1, pesoMilesimasLb = null, pesoManual = false, precioCentavos = null } = {}) {
   const porPeso = producto.unidadVenta === 'peso';
-  if (porPeso && !Number.isSafeInteger(pesoGramos)) throw new Error(t('Este producto se vende por peso: falta el peso.'));
-  const precio = precioCentavos ?? (porPeso ? producto.precioPorKgCentavos : producto.precioCentavos);
+  if (porPeso && (!Number.isSafeInteger(pesoMilesimasLb) || pesoMilesimasLb === 0)) throw new Error(t('Este producto se vende por peso: falta el peso.'));
+  const precio = precioCentavos ?? (porPeso ? precioPorLibra(producto) : producto.precioCentavos);
   if (!Number.isSafeInteger(precio) || precio < 0) throw new Error(t('«{nombre}» no tiene un precio válido.', { nombre: nombreDeProducto(producto) }));
   return {
     id: nuevoIdLinea(),
@@ -178,7 +238,9 @@ export function lineaDeProducto(producto, { cantidad = 1, pesoGramos = null, pre
     claseFiscal: producto.claseFiscal,
     unidad: porPeso ? 'peso' : 'pieza',
     cantidad: porPeso ? null : cantidad,
-    pesoGramos: porPeso ? pesoGramos : null,
+    pesoGramos: null,
+    pesoMilesimasLb: porPeso ? pesoMilesimasLb : null,
+    pesoManual: porPeso && pesoManual === true,
     precioUnitarioCentavos: precio,
     precioOriginalCentavos: null,
     descuento: null,
@@ -187,10 +249,13 @@ export function lineaDeProducto(producto, { cantidad = 1, pesoGramos = null, pre
 
 /**
  * Venta libre por departamento (artículo sin código o que no está en el catálogo).
+ * Con `pesoMilesimasLb` es por peso: `precioCentavos` es el precio por libra.
  * @param {{id: string, nombre: string, claseFiscal: string}} departamento
  */
-export function lineaDeDepartamento(departamento, precioCentavos, { cantidad = 1, upc = null } = {}) {
+export function lineaDeDepartamento(departamento, precioCentavos, { cantidad = 1, upc = null, pesoMilesimasLb = null, pesoManual = false } = {}) {
   if (!Number.isSafeInteger(precioCentavos) || precioCentavos <= 0) throw new Error(t('Escribe el precio del artículo.'));
+  const porPeso = pesoMilesimasLb !== null;
+  if (porPeso && (!Number.isSafeInteger(pesoMilesimasLb) || pesoMilesimasLb === 0)) throw new Error(t('Falta el peso.'));
   return {
     id: nuevoIdLinea(),
     productoId: null,
@@ -200,18 +265,20 @@ export function lineaDeDepartamento(departamento, precioCentavos, { cantidad = 1
     presentacion: '',
     departamento: departamento.id,
     claseFiscal: departamento.claseFiscal,
-    unidad: 'pieza',
-    cantidad,
+    unidad: porPeso ? 'peso' : 'pieza',
+    cantidad: porPeso ? null : cantidad,
     pesoGramos: null,
+    pesoMilesimasLb: porPeso ? pesoMilesimasLb : null,
+    pesoManual: porPeso && pesoManual === true,
     precioUnitarioCentavos: precioCentavos,
     precioOriginalCentavos: null,
     descuento: null,
   };
 }
 
-/** Importe antes de descuentos: piezas × precio, o gramos × precio/kg ÷ 1000 redondeado. */
+/** Importe antes de descuentos: piezas × precio, o milésimas de lb × precio/lb ÷ 1000 redondeado (gramos × precio/kg en las de antes). */
 export function importeBruto(linea) {
-  if (linea.unidad === 'peso') return dividirRedondeado(linea.pesoGramos * linea.precioUnitarioCentavos, 1000);
+  if (linea.unidad === 'peso') return dividirRedondeado(pesoDeLinea(linea) * linea.precioUnitarioCentavos, 1000);
   return linea.cantidad * linea.precioUnitarioCentavos;
 }
 
@@ -267,7 +334,7 @@ export function calcularTicket(lineas, { descuentoTicket = null, tasaImpuestoBP 
     const neto = linea.importeCentavos - partes[i];
     if (linea.claseFiscal === 'gravado') baseGravada += neto;
     else baseTasaCero += neto;
-    articulos += linea.unidad === 'peso' ? Math.sign(linea.pesoGramos) : linea.cantidad;
+    articulos += linea.unidad === 'peso' ? Math.sign(pesoDeLinea(linea)) : linea.cantidad;
     return { ...linea, descuentoTicketCentavos: partes[i], netoCentavos: neto };
   });
   const impuesto = dividirRedondeado(baseGravada * tasaImpuestoBP, 10000);
@@ -395,7 +462,7 @@ export const CAMPOS_VENTA = Object.freeze([
 
 export const CAMPOS_LINEA_VENTA = Object.freeze([
   'productoId', 'upc', 'plu', 'nombre', 'presentacion', 'departamento', 'claseFiscal', 'unidad',
-  'cantidad', 'pesoGramos', 'precioUnitarioCentavos', 'precioOriginalCentavos',
+  'cantidad', 'pesoGramos', 'pesoMilesimasLb', 'pesoManual', 'precioUnitarioCentavos', 'precioOriginalCentavos',
   'descuentoCentavos', 'descuentoTicketCentavos', 'importeCentavos', 'netoCentavos',
 ]);
 
@@ -421,7 +488,9 @@ export function armarVenta(calculo, pagos, meta) {
     claseFiscal: l.claseFiscal,
     unidad: l.unidad,
     cantidad: l.unidad === 'pieza' ? l.cantidad : null,
-    pesoGramos: l.unidad === 'peso' ? l.pesoGramos : null,
+    pesoGramos: l.unidad === 'peso' && !lineaEnLibras(l) ? l.pesoGramos : null,
+    pesoMilesimasLb: lineaEnLibras(l) ? l.pesoMilesimasLb : null,
+    pesoManual: l.unidad === 'peso' && l.pesoManual === true,
     precioUnitarioCentavos: l.precioUnitarioCentavos,
     precioOriginalCentavos: l.precioOriginalCentavos ?? null,
     descuentoCentavos: l.descuentoCentavos,
@@ -532,7 +601,20 @@ export function validarVenta(v, { conRegistro = false } = {}) {
     if (!['gravado', 'tasaCero'].includes(l.claseFiscal)) errores.push(`Línea ${i + 1}: clase fiscal no válida`);
     if (!esTexto(l.nombre, LIMITES_TICKET.nombre) || l.nombre === '') errores.push(`Línea ${i + 1}: nombre no válido`);
     if (!esTextoONulo(l.productoId, 200) || !esTextoONulo(l.upc, 13) || !esTextoONulo(l.plu, 5) || !esTextoONulo(l.departamento, 40)) errores.push(`Línea ${i + 1}: referencias no válidas`);
-    const b = l.unidad === 'peso' ? dividirRedondeado(l.pesoGramos * l.precioUnitarioCentavos, 1000) : l.cantidad * l.precioUnitarioCentavos;
+    if (l.unidad === 'peso') {
+      // En libras (milésimas) o, en las de antes, en gramos: uno de los dos, entero y distinto de cero.
+      const lb = l.pesoMilesimasLb ?? null;
+      const g = l.pesoGramos ?? null;
+      if ((lb === null) === (g === null) || !esEntero(lb ?? g) || (lb ?? g) === 0) {
+        errores.push(`Línea ${i + 1}: peso no válido`);
+        continue;
+      }
+    }
+    if (!esEntero(l.precioUnitarioCentavos) || (l.unidad === 'pieza' && !esEntero(l.cantidad))) {
+      errores.push(`Línea ${i + 1}: cantidad o precio no válidos`);
+      continue;
+    }
+    const b = l.unidad === 'peso' ? dividirRedondeado(pesoDeLinea(l) * l.precioUnitarioCentavos, 1000) : l.cantidad * l.precioUnitarioCentavos;
     if (l.importeCentavos !== b - l.descuentoCentavos) errores.push(`Línea ${i + 1}: importe no cuadra`);
     if (l.netoCentavos !== l.importeCentavos - l.descuentoTicketCentavos) errores.push(`Línea ${i + 1}: neto no cuadra`);
     bruto += b;

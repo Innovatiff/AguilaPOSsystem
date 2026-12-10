@@ -16,6 +16,7 @@ import {
 } from './firebase.js';
 import { armarProducto, tokensBusqueda, idHistorialPrecio, prepararConsulta, fechaISOLocal } from './esquema.js';
 import { normalizarUPC } from './upca.js';
+import { precioPorLibra } from './ticket.js';
 
 export const ahora = () => Timestamp.fromMillis(Date.now());
 
@@ -243,21 +244,21 @@ export function marcarImpresos(items, correo) {
 }
 
 /**
- * Deja cada producto de `lista` solo en la tienda `tiendaId` (tiendas =
- * [tiendaId]), por lotes: para cuando todo se vende en una sola tienda. Solo
- * cambian `tiendas` y la firma (ni el precio ni lo demás), así que las reglas
- * no leen nada por producto y caben 400 por lote. Si el servidor rechaza un
- * lote (por ejemplo, por un producto viejo que ya no cumple el esquema), se
- * reintenta uno por uno: los demás sí quedan y se sabe cuáles no.
+ * Aplica a cada producto de `lista` su parche (`parcheDe(producto)`, más la
+ * firma) por lotes de 400. Solo para parches que no tocan precioCentavos: así
+ * las reglas no leen nada por producto y caben 400 por lote. Si el servidor
+ * rechaza un lote (por ejemplo, por un producto viejo que ya no cumple el
+ * esquema), se reintenta uno por uno: los demás sí quedan y se sabe cuáles no.
  * Cada lote se espera hasta 15 s; sin señal queda en cola y cuenta como pendiente.
- * @param {Array<{ id: string }>} lista
+ * @param {Array<object>} lista productos con su id
+ * @param {(producto: object) => object} parcheDe
  * @param {(avance: object) => void} [alProgresar]
  * @returns {Promise<{ total: number, hechos: number, confirmados: number, pendientes: number, fallidos: Array<{ producto: object, mensaje: string }> }>}
  */
-export async function dejarEnTienda(lista, tiendaId, correo, alProgresar = () => {}) {
+async function actualizarPorLotes(lista, parcheDe, correo, alProgresar = () => {}) {
   const usuario = String(correo).toLowerCase();
   const resumen = { total: lista.length, hechos: 0, confirmados: 0, pendientes: 0, fallidos: [] };
-  const parche = () => ({ tiendas: [tiendaId], actualizadoEn: ahora(), actualizadoPor: usuario });
+  const parche = (producto, marca = ahora()) => ({ ...parcheDe(producto), actualizadoEn: marca, actualizadoPor: usuario });
   const esperar = (promesa) => {
     promesa.catch(() => {});
     return esperarConfirmacion(promesa, 15000);
@@ -269,14 +270,14 @@ export async function dejarEnTienda(lista, tiendaId, correo, alProgresar = () =>
   for (let i = 0; i < lista.length; i += OPERACIONES_POR_LOTE) {
     const grupo = lista.slice(i, i + OPERACIONES_POR_LOTE);
     const lote = writeBatch(db);
-    const cambio = parche();
-    for (const producto of grupo) lote.update(doc(productos(), producto.id), cambio);
+    const marca = ahora();
+    for (const producto of grupo) lote.update(doc(productos(), producto.id), parche(producto, marca));
     try {
       anotar(await esperar(lote.commit()), grupo.length);
     } catch {
       for (const producto of grupo) {
         try {
-          anotar(await esperar(updateDoc(doc(productos(), producto.id), parche())), 1);
+          anotar(await esperar(updateDoc(doc(productos(), producto.id), parche(producto))), 1);
         } catch (error) {
           resumen.fallidos.push({ producto, mensaje: error?.code ?? error?.message ?? 'error' });
         }
@@ -286,6 +287,30 @@ export async function dejarEnTienda(lista, tiendaId, correo, alProgresar = () =>
     alProgresar({ ...resumen, fallidos: [...resumen.fallidos] });
   }
   return resumen;
+}
+
+/**
+ * Deja cada producto de `lista` solo en la tienda `tiendaId` (tiendas =
+ * [tiendaId]): para cuando todo se vende en una sola tienda. Solo cambian
+ * `tiendas` y la firma (ni el precio ni lo demás). Ver actualizarPorLotes.
+ * @param {Array<{ id: string }>} lista
+ */
+export function dejarEnTienda(lista, tiendaId, correo, alProgresar = () => {}) {
+  return actualizarPorLotes(lista, () => ({ tiendas: [tiendaId] }), correo, alProgresar);
+}
+
+/**
+ * Pasa a precio por libra los productos por peso que tienen precio por kilo
+ * (los de antes): precioPorLbCentavos = el de kilo convertido (1 kg =
+ * 2.2046 lb, al centavo) y precioPorKgCentavos = null. No cambia
+ * precioCentavos (el de la etiqueta), así que no lleva historial.
+ * @param {Array<{ id: string, precioPorKgCentavos: number }>} lista
+ */
+export function pasarALibras(lista, correo, alProgresar = () => {}) {
+  return actualizarPorLotes(lista, (producto) => ({
+    precioPorLbCentavos: precioPorLibra({ precioPorKgCentavos: producto.precioPorKgCentavos }),
+    precioPorKgCentavos: null,
+  }), correo, alProgresar);
 }
 
 /**

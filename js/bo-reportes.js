@@ -11,7 +11,7 @@ import { h } from './dom.js';
 import { t, tc, enIngles } from './idioma.js';
 import { leerTurnosEntre, observarConfigPos } from './pos-datos.js';
 import { observarTiendas } from './productos.js';
-import { METODOS_PAGO, nombreMetodo, formatearPeso } from './ticket.js';
+import { METODOS_PAGO, nombreMetodo, formatearPeso, formatearLibras } from './ticket.js';
 import { sumarResumenes, ventasNetas, milisDe } from './turnos.js';
 import { configConDefectos, nombreDepartamentoPorId } from './config-pos.js';
 import { dinero, claveDia, sumarDias, inicioDia, diasEntre, fechaLarga, fechaCorta, formatearDuracion, descargarCSV, csvMonto, mostrarMensaje } from './bo.js';
@@ -25,6 +25,13 @@ const parametros = new URLSearchParams(window.location.search);
 const REGEX_DIA = /^\d{4}-\d{2}-\d{2}$/;
 const COLOR_METODO = Object.freeze({ efectivo: '#2a78d6', debito: '#eb6834', credito: '#1baf7a', otro: '#eda100' });
 const TOP_PRODUCTOS = 25;
+
+/** Lo vendido de un producto: libras, kilos (ventas de antes) y piezas, lo que haya. */
+function cantidadVendida(p) {
+  const pesos = [p.pesoMilesimasLb ? formatearLibras(p.pesoMilesimasLb) : null, p.pesoGramos ? formatearPeso(p.pesoGramos) : null].filter(Boolean);
+  if (pesos.length === 0) return String(p.cantidad);
+  return pesos.join(' + ') + (p.cantidad ? ` + ${p.cantidad}` : '');
+}
 
 let desde = REGEX_DIA.test(parametros.get('desde') ?? '') ? parametros.get('desde') : `${claveDia().slice(0, 8)}01`;
 let hasta = REGEX_DIA.test(parametros.get('hasta') ?? '') ? parametros.get('hasta') : claveDia();
@@ -182,7 +189,7 @@ function pintar() {
   $('tabla-productos').tBodies[0].replaceChildren(...productos.map((p, i) => fila(
     // «Otros artículos» lo escribe el resumen del turno (js/turnos.js) cuando hay demasiados productos.
     td(String(i + 1)), td(p.clave === 'otros' ? t('Otros artículos') : p.clave.startsWith('d_') ? nombreDepartamentoPorId(config.departamentos, p.clave.slice(2), p.nombre) : p.nombre), h('td', { class: 'monoespaciada', text: p.upc ?? '' }),
-    td(p.pesoGramos ? formatearPeso(p.pesoGramos) + (p.cantidad ? ` + ${p.cantidad}` : '') : String(p.cantidad), true), td(dinero(p.netoCentavos), true))));
+    td(cantidadVendida(p), true), td(dinero(p.netoCentavos), true))));
 
   // Cajas y departamentos
   $('tabla-cajas').tBodies[0].replaceChildren(...porCaja.map((g) => fila(td(g.nombre), td(String(g.turnos.length), true), td(String(ticketsDe(g.resumen)), true), td(dinero(g.resumen.totalCentavos), true))));

@@ -6,7 +6,7 @@
  * reportes de varios días no tengan que leer cada venta; el back office puede
  * comprobarlo en cualquier momento recalculándolo desde las ventas.
  */
-import { DENOMINACIONES_CAD, METODOS_PAGO } from './ticket.js';
+import { DENOMINACIONES_CAD, METODOS_PAGO, lineaEnLibras, pesoDeLinea } from './ticket.js';
 import { t } from './idioma.js';
 
 export const TIPOS_MOVIMIENTO = Object.freeze(['retiro', 'entrada', 'pago', 'apertura', 'cancelacion']);
@@ -175,7 +175,7 @@ export function resumirTurno({ turno, ventas, movimientos = [], departamentos = 
       if (l.departamento) {
         const d = r.porDepartamento[l.departamento] ?? { nombre: nombresDepartamento.get(l.departamento) ?? l.nombre, netoCentavos: 0, articulos: 0 };
         d.netoCentavos += l.netoCentavos;
-        d.articulos += l.cantidad ?? 0;
+        d.articulos += l.unidad === 'peso' ? Math.sign(pesoDeLinea(l) ?? 0) : (l.cantidad ?? 0);
         r.porDepartamento[l.departamento] = d;
       }
       let clave = claveArticulo(l);
@@ -186,9 +186,12 @@ export function resumirTurno({ turno, ventas, movimientos = [], departamentos = 
         upc: clave === 'otros' ? null : l.upc ?? null,
         cantidad: 0,
         pesoGramos: 0,
+        pesoMilesimasLb: 0,
         netoCentavos: 0,
       };
-      if (l.unidad === 'peso') p.pesoGramos += l.pesoGramos ?? 0;
+      // Por peso: en libras (milésimas); las ventas de antes, en gramos.
+      if (lineaEnLibras(l)) p.pesoMilesimasLb = (p.pesoMilesimasLb ?? 0) + l.pesoMilesimasLb;
+      else if (l.unidad === 'peso') p.pesoGramos += l.pesoGramos ?? 0;
       else p.cantidad += l.cantidad ?? 0;
       p.netoCentavos += l.netoCentavos;
       r.productos[clave] = p;
@@ -247,9 +250,10 @@ export function sumarResumenes(resumenes) {
       total.porDepartamento[clave] = t;
     }
     for (const [clave, p] of Object.entries(r.productos ?? {})) {
-      const t = total.productos[clave] ?? { nombre: p.nombre, productoId: p.productoId ?? null, upc: p.upc ?? null, cantidad: 0, pesoGramos: 0, netoCentavos: 0 };
+      const t = total.productos[clave] ?? { nombre: p.nombre, productoId: p.productoId ?? null, upc: p.upc ?? null, cantidad: 0, pesoGramos: 0, pesoMilesimasLb: 0, netoCentavos: 0 };
       t.cantidad += p.cantidad;
       t.pesoGramos += p.pesoGramos;
+      t.pesoMilesimasLb += p.pesoMilesimasLb ?? 0; // los resúmenes de antes no lo traen
       t.netoCentavos += p.netoCentavos;
       total.productos[clave] = t;
     }

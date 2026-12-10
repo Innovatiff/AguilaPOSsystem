@@ -31,7 +31,9 @@ import {
   importeBruto, dividirRedondeado, redondearEfectivo, gramosDesdeTexto, formatearPeso, cantidadDesdeTexto,
   puntosBaseDesdeTexto, formatearPorcentaje, nombreDeProducto, claveDia, folioVenta, folioDesdeTexto,
   armarVenta, validarVenta, interpretarCodigoBalanza, nombreMetodo,
+  milesimasLbDesdeTexto, formatearLibras, precioPorLibra, lineaEnLibras, pesoDeLinea, textoPesoDeLinea, porUnidadDePeso,
 } from './ticket.js';
+import { crearBascula, describirBascula, estadoLectura, PROTOCOLOS } from './bascula.js';
 import { resumirTurno, milisDe, NOMBRE_MOVIMIENTO, nombreMovimiento } from './turnos.js';
 import { reciboVenta, reciboTurno, comprobanteMovimiento, comprobanteApertura, imprimir } from './recibo.js';
 import { crearVerificador, comprobarVerificador } from './verificador.js';
@@ -92,6 +94,12 @@ const estado = {
   suscripciones: [],
 };
 
+/**
+ * La báscula de esta computadora (cable serial, Web Serial): se elige una vez
+ * en Más → Báscula y desde entonces se conecta sola al abrir la caja.
+ */
+const bascula = crearBascula();
+
 // ===================================================================== utilidades
 
 const fallo = (texto) => Object.assign(new Error(texto), { code: 'caja/aviso' });
@@ -148,7 +156,7 @@ const deLaTienda = (p, tienda) => !Array.isArray(p.tiendas) || p.tiendas.length 
 const nombreConPresentacion = (p) => [nombreDeProducto(p), p.presentacion].filter(Boolean).join(' · ');
 /** Nombre de una línea del ticket para mostrar (venta libre: su departamento en el idioma de la caja). Lo que se guarda lleva l.nombre. */
 const nombreLinea = (l) => nombreDeLinea(l, estado.config.departamentos);
-const precioProducto = (p) => (p.unidadVenta === 'peso' ? `${dinero(p.precioPorKgCentavos ?? 0)}/kg` : dinero(p.precioCentavos ?? 0));
+const precioProducto = (p) => (p.unidadVenta === 'peso' ? `${dinero(precioPorLibra(p) ?? 0)}/lb` : dinero(p.precioCentavos ?? 0));
 const detalleProducto = (p) => [p.upc, p.plu ? `PLU ${p.plu}` : null, p.claseFiscal === 'gravado' ? '+Tx' : null, p.activo === false ? tx('INACTIVO') : null]
   .filter(Boolean).join(' · ');
 
@@ -172,6 +180,7 @@ function pintarBarra() {
   $('btn-bloquear').hidden = !enVenta;
   document.title = a ? `${a.nombre} · Águila POS` : `${tx('Caja')} · Águila POS`;
   pintarRed();
+  pintarBascula();
 }
 
 function pintarRed() {
@@ -1035,9 +1044,11 @@ function evento(tipo, texto, { importeCentavos = null, folio = null, ticket = es
   registrarEvento({ turno: estado.turno, personal: estado.personal, tipo, texto, importeCentavos, folio, ticket: ticket?.id ?? null });
 }
 
-/** "2× TAJIN CLASICO", "1.530 kg CHILES POBLANOS" (`piezas`: las que se agregaron, si no es toda la línea). */
+/** "2× TAJIN CLASICO", "1.530 lb CHILES POBLANOS" (`piezas`: las que se agregaron, si no es toda la línea). */
 function cantidadYNombre(linea, piezas = linea.cantidad) {
-  return linea.unidad === 'peso' ? `${formatearPeso(Math.abs(linea.pesoGramos))} ${linea.nombre}` : `${Math.abs(piezas)}× ${linea.nombre}`;
+  if (linea.unidad !== 'peso') return `${Math.abs(piezas)}× ${linea.nombre}`;
+  const peso = Math.abs(pesoDeLinea(linea));
+  return `${lineaEnLibras(linea) ? formatearLibras(peso) : formatearPeso(peso)} ${linea.nombre}`;
 }
 
 /** Importe de la línea (o de `piezas` de ella) antes de descuentos, en positivo. */
@@ -1069,21 +1080,21 @@ function agregarLinea(linea) {
   eventoArticulo(linea);
 }
 
-function pedirPeso(producto) {
-  const precioKg = producto.precioPorKgCentavos;
+/** Peso de una línea de antes, en kilos (un ticket guardado antes del cobro por libra). */
+function pedirKilos(linea) {
+  const precioKg = linea.precioUnitarioCentavos;
   return pedirValor({
-    titulo: nombreDeProducto(producto) || producto.nombre,
+    titulo: nombreLinea(linea),
     etiqueta: tx('Peso en kilos'),
-    nota: `${tx('{precio} por kg', { precio: dinero(precioKg) })}${producto.claseFiscal === 'gravado' ? ` + ${estado.config.impuestoNombre}` : ''}. ${tx('Pesa el producto y escribe los kilos (ej. 1.250).')}`,
+    nota: `${tx('{precio} por kg', { precio: dinero(precioKg) })}${linea.claseFiscal === 'gravado' ? ` + ${estado.config.impuestoNombre}` : ''}. ${tx('Pesa el producto y escribe los kilos (ej. 1.250).')}`,
     interpretar: gramosDesdeTexto,
     vista: (g) => `${formatearPeso(g)} × ${dinero(precioKg)}/kg = ${dinero(dividirRedondeado(g * precioKg, 1000))}`,
     decimal: true,
-    aceptar: tx('Agregar'),
     maximo: 7,
   });
 }
 
-function pedirPrecio({ titulo, etiqueta = tx('Precio'), nota = null, inicial = '', aceptar = tx('Aceptar') }) {
+function pedirPrecio({ titulo, etiqueta = tx('Precio'), nota = null, inicial = '', aceptar = tx('Aceptar'), vista = (c) => dinero(c) }) {
   return pedirValor({
     titulo,
     etiqueta,
@@ -1095,11 +1106,269 @@ function pedirPrecio({ titulo, etiqueta = tx('Precio'), nota = null, inicial = '
       if (centavos > LIMITES_TICKET.precioCentavos) throw new Error(tx('El precio es demasiado alto.'));
       return centavos;
     },
-    vista: (c) => dinero(c),
+    vista,
     decimal: true,
     aceptar,
     maximo: 9,
   });
+}
+
+// ===================================================================== báscula: pesar en libras
+
+/** "$2.49 por lb + HST." */
+const notaPrecioLb = (precioLb, claseFiscal) => `${tx('{precio} por lb', { precio: dinero(precioLb) })}${claseFiscal === 'gravado' ? ` + ${estado.config.impuestoNombre}` : ''}.`;
+/** Importe de `milesimas` de libra a `precioLb`, al centavo. */
+const importeLb = (milesimas, precioLb) => dividirRedondeado(milesimas * precioLb, 1000);
+/** "1.234 kg" con la unidad que marque la báscula (para avisar que no está en libras). */
+const pesoConUnidad = (l) => formatearLibras(l.milesimas).replace(/ lb$/, ` ${l.unidad ?? ''}`).trim();
+
+/** Peso tecleado (sin báscula, o si la cajera lo prefiere): sale «PESO MANUAL» en el ticket. */
+async function pedirLibras({ titulo, precioLb = null, claseFiscal = null, aceptar = tx('Agregar') }) {
+  const milesimas = await pedirValor({
+    titulo,
+    etiqueta: tx('Peso en libras'),
+    nota: [precioLb !== null ? notaPrecioLb(precioLb, claseFiscal) : null, tx('Escribe las libras que marca la báscula (ej. 1.250).')].filter(Boolean).join(' '),
+    interpretar: milesimasLbDesdeTexto,
+    vista: (m) => (precioLb === null ? formatearLibras(m) : `${formatearLibras(m)} × ${dinero(precioLb)}/lb = ${dinero(importeLb(m, precioLb))}`),
+    decimal: true,
+    aceptar,
+    maximo: 7,
+  });
+  return milesimas === null ? null : { milesimas, manual: true };
+}
+
+/**
+ * El peso en libras de lo que se vende. Con báscula: «Esperando peso…» con
+ * el peso en vivo, y en cuanto se estabiliza lo toma solo y cierra. Sin
+ * báscula en esta computadora, se teclea. `repesar` (volver a pesar una
+ * línea): no lo toma solo, porque el producto puede seguir en la báscula
+ * mientras se ajusta; la cajera toca «Usar este peso».
+ * @returns {Promise<{ milesimas: number, manual: boolean } | null>}
+ */
+async function pedirPesoLb({ titulo, precioLb = null, claseFiscal = null, repesar = false, aceptar = tx('Agregar') }) {
+  if (!bascula.configurada) return pedirLibras({ titulo, precioLb, claseFiscal, aceptar });
+  const peso = h('output', { class: 'pesaje__peso', id: 'pesaje-peso' });
+  const importe = h('div', { class: 'pesaje__importe', id: 'pesaje-importe' });
+  const aviso = h('p', { class: 'mensaje-pos pesaje__aviso', id: 'pesaje-aviso', role: 'status' });
+  const reintentar = h('button', { type: 'button', class: 'enlace-pos', text: tx('Volver a conectar'), hidden: true });
+  reintentar.addEventListener('click', () => { bascula.reintentar(); });
+  const cuerpo = [];
+  if (precioLb !== null) cuerpo.push(h('p', { class: 'dlg__texto', text: notaPrecioLb(precioLb, claseFiscal) }));
+  cuerpo.push(h('div', { class: 'pesaje' }, peso, importe), h('div', { class: 'pesaje__estado' }, aviso, reintentar));
+  let dejar = null;
+  const r = await abrirDialogo({
+    titulo,
+    clase: 'dlg--pesaje',
+    cuerpo,
+    // Sin botón principal: el Enter del escáner no toma un peso por error.
+    botones: [
+      { texto: tx('Cancelar'), valor: null, cerrar: true },
+      { texto: tx('Escribir peso'), valor: 'manual', cerrar: true },
+      { texto: tx('Usar este peso'), valor: 'usar', clase: 'btn--primario' },
+    ],
+    alAbrir: (ctx) => {
+      let tomado = false;
+      const pintar = () => {
+        if (tomado) return;
+        const lista = bascula.estado === 'lista';
+        const l = lista ? bascula.lectura : null;
+        const queMarca = estadoLectura(l);
+        const conPeso = Boolean(l) && l.milesimas !== null;
+        peso.textContent = conPeso ? (l.unidad === 'lb' ? formatearLibras(l.milesimas) : pesoConUnidad(l)) : '—';
+        peso.dataset.estable = String(queMarca === 'peso');
+        importe.textContent = queMarca === 'peso' && precioLb !== null ? `= ${dinero(importeLb(l.milesimas, precioLb))}` : '';
+        const { texto, tipo } = repesar && queMarca === 'peso'
+          ? { texto: tx('Cuando el peso sea el correcto, toca «Usar este peso».'), tipo: 'ok' }
+          : describirBascula(bascula.estado, bascula.lectura, { esperaCero: bascula.esperaCero });
+        aviso.textContent = texto;
+        if (tipo === 'error') delete aviso.dataset.tipo;
+        else aviso.dataset.tipo = tipo;
+        reintentar.hidden = !['sin-respuesta', 'desconectada', 'ocupada'].includes(bascula.estado);
+        const usar = ctx.boton('usar');
+        // Producto nuevo: el botón solo hace falta si el anterior sigue en la báscula (no volvió a cero).
+        usar.hidden = !repesar && !(bascula.esperaCero && bascula.estable !== null);
+        usar.disabled = bascula.estable === null;
+        if (!repesar && bascula.candidato !== null) {
+          tomado = true;
+          ctx.cerrar({ milesimas: bascula.candidato });
+        }
+      };
+      // El foco en el peso (no en la ✕): un Enter del escáner aquí no cierra ni toma nada.
+      peso.tabIndex = -1;
+      peso.focus({ preventScroll: true });
+      dejar = bascula.suscribir(pintar);
+      pintar();
+    },
+    alPulsar: (valor, ctx) => {
+      if (valor !== 'usar') return;
+      const milesimas = bascula.estable;
+      if (milesimas === null) throw new Error(tx('Espera a que el peso se estabilice.'));
+      ctx.cerrar({ milesimas });
+    },
+  });
+  dejar?.();
+  if (r === 'manual') return pedirLibras({ titulo, precioLb, claseFiscal, aceptar });
+  if (!r || typeof r !== 'object') return null;
+  bascula.tomado();
+  return { milesimas: r.milesimas, manual: false };
+}
+
+/**
+ * «Pesar»: algo por peso que no está en el catálogo. La báscula da el peso,
+ * la cajera elige el departamento (decide el impuesto) y escribe el precio
+ * por libra; la caja multiplica. Si antes escribió un precio en la línea de
+ * entrada (199 = $1.99), ese es el precio por libra.
+ */
+async function pesarSinProducto() {
+  if (estado.cobrado) ocultarCobrado();
+  let precioLb = null;
+  if (estado.entrada.trim() !== '') {
+    precioLb = precioDeTexto(estado.entrada);
+    if (precioLb === null || precioLb <= 0) throw fallo(tx('Escribe el precio por libra con números (199 = $1.99) y toca Pesar.'));
+    if (precioLb > LIMITES_TICKET.precioCentavos) throw fallo(tx('El precio es demasiado alto.'));
+    limpiarEntrada({ multiplicador: false });
+  }
+  if (tomarMultiplicador()) avisar(tx('Producto por peso: el multiplicador no aplica.'), 'aviso');
+  const departamentos = estado.config.departamentos;
+  if (departamentos.length === 0) throw fallo(tx('No hay departamentos: un administrador los da de alta en Configuración.'));
+  const peso = await pedirPesoLb({ titulo: tx('Pesar sin producto'), precioLb, aceptar: tx('Siguiente') });
+  if (!peso) return;
+  let depto = departamentos[0];
+  if (departamentos.length > 1) {
+    const elegido = await elegir({
+      titulo: tx('¿De qué departamento es?'),
+      texto: tx('{peso} en la báscula. El departamento decide si lleva impuesto.', { peso: formatearLibras(peso.milesimas) }),
+      opciones: departamentos.map((d) => ({
+        texto: nombreDepartamento(d),
+        valor: d.id,
+        detalle: d.claseFiscal === 'gravado' ? `+${estado.config.impuestoNombre}` : tx('Sin impuesto'),
+      })),
+    });
+    if (!elegido) return;
+    depto = departamentos.find((d) => d.id === elegido);
+  }
+  if (precioLb === null) {
+    precioLb = await pedirPrecio({
+      titulo: nombreDepartamento(depto),
+      etiqueta: tx('Precio por libra'),
+      nota: `${formatearLibras(peso.milesimas)} · ${depto.claseFiscal === 'gravado' ? tx('Lleva {impuesto}.', { impuesto: estado.config.impuestoNombre }) : tx('Sin impuesto (tasa cero).')}`,
+      vista: (c) => `${formatearLibras(peso.milesimas)} × ${dinero(c)}/lb = ${dinero(importeLb(peso.milesimas, c))}`,
+      aceptar: tx('Agregar'),
+    });
+    if (precioLb === null) return;
+  }
+  const devolucion = estado.ticket.modo === 'devolucion';
+  const importe = importeLb(peso.milesimas, precioLb);
+  const limite = estado.config.limiteVentaLibreCentavos;
+  if (!devolucion && limite > 0 && importe > limite) {
+    const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
+    if (!autorizado) return;
+  }
+  agregarLinea(lineaDeDepartamento(depto, precioLb, { pesoMilesimasLb: (devolucion ? -1 : 1) * peso.milesimas, pesoManual: peso.manual }));
+}
+
+/** La báscula en la barra de arriba: el peso en vivo, o qué le pasa. Solo si esta computadora tiene báscula. */
+let basculaEnTeclas = null;
+function pintarBascula() {
+  const chip = $('barra-bascula');
+  if (!chip) return;
+  if (basculaEnTeclas !== bascula.configurada) {
+    basculaEnTeclas = bascula.configurada;
+    if (estado.pantalla === 'venta') pintarDepartamentos();
+  }
+  const visible = estado.pantalla === 'venta' && bascula.configurada;
+  chip.hidden = !visible;
+  if (!visible) return;
+  const l = bascula.estado === 'lista' ? bascula.lectura : null;
+  const queMarca = estadoLectura(l);
+  let texto;
+  let tono = 'error';
+  if (bascula.estado === 'conectando') {
+    texto = tx('Báscula…');
+    tono = 'aviso';
+  } else if (!l) {
+    texto = { 'sin-respuesta': tx('Báscula sin respuesta'), ocupada: tx('Báscula ocupada') }[bascula.estado] ?? tx('Báscula desconectada');
+  } else if (queMarca === 'sobrecarga') {
+    texto = tx('Sobrecarga');
+  } else if (queMarca === 'unidad') {
+    texto = l.milesimas === null ? tx('Báscula en {unidad}', { unidad: l.unidad ?? '?' }) : pesoConUnidad(l);
+  } else {
+    texto = l.milesimas === null ? '…' : formatearLibras(l.milesimas);
+    tono = queMarca === 'bajo-cero' ? 'aviso' : 'ok';
+  }
+  chip.dataset.estado = tono;
+  chip.dataset.estable = String(queMarca === 'peso' || queMarca === 'cero');
+  $('barra-bascula-texto').textContent = texto;
+  chip.title = describirBascula(bascula.estado, bascula.lectura, { esperaCero: bascula.esperaCero }).texto;
+}
+
+/** Más → Báscula: conectar la de esta computadora, ver qué marca, volver a intentar u olvidarla. */
+async function dialogoBascula() {
+  const situacion = h('p', { class: 'mensaje-pos', role: 'status', id: 'bascula-situacion' });
+  const peso = h('output', { class: 'pesaje__peso pesaje__peso--chico', id: 'bascula-peso' });
+  const conexion = h('p', { class: 'dlg__nota', id: 'bascula-conexion' });
+  const instrucciones = h('ol', { class: 'dlg__nota instrucciones-bascula' },
+    h('li', { text: tx('En la báscula elige ECR TYPE 5: apágala, mantén ZERO y enciéndela. Cuando diga «U SEt» toca ZERO; cambia el número con TARE y guarda con ZERO.') }),
+    h('li', { text: tx('Pon la báscula en libras (lb).') }),
+    h('li', { text: tx('Conecta el cable serial de 9 pines (o el adaptador USB-serial) y toca «Conectar báscula». Elige el puerto de la báscula de la lista.') }),
+    h('li', { text: tx('Si no contesta, revisa el cable: algunas básculas necesitan un cable cruzado (null-modem).') }));
+  let dejar = null;
+  const r = await abrirDialogo({
+    titulo: tx('Báscula'),
+    clase: 'dlg--ancho',
+    cuerpo: [situacion, peso, conexion, instrucciones],
+    botones: [
+      { texto: tx('Cerrar'), valor: null, cerrar: true },
+      { texto: tx('Olvidar báscula'), valor: 'olvidar', clase: 'btn--peligro-suave' },
+      { texto: tx('Volver a conectar'), valor: 'reintentar' },
+      { texto: tx('Conectar báscula'), valor: 'conectar', principal: true },
+    ],
+    alAbrir: (ctx) => {
+      const pintar = () => {
+        const { texto, tipo } = describirBascula(bascula.estado, bascula.lectura);
+        situacion.textContent = texto;
+        if (tipo === 'error') delete situacion.dataset.tipo;
+        else situacion.dataset.tipo = tipo;
+        const l = bascula.estado === 'lista' ? bascula.lectura : null;
+        peso.hidden = !l || l.milesimas === null;
+        peso.textContent = l && l.milesimas !== null ? (l.unidad === 'lb' ? formatearLibras(l.milesimas) : pesoConUnidad(l)) : '';
+        const protocolo = PROTOCOLOS[bascula.protocolo]?.nombre ?? null;
+        conexion.textContent = bascula.estado === 'lista' && protocolo
+          ? tx('Conectada: {protocolo}, 9600 baudios.', { protocolo })
+          : (bascula.configurada ? '' : tx('Esta computadora todavía no tiene báscula.'));
+        conexion.hidden = conexion.textContent === '';
+        ctx.boton('conectar').hidden = bascula.estado === 'sin-soporte';
+        ctx.boton('conectar').textContent = bascula.configurada ? tx('Cambiar de puerto') : tx('Conectar báscula');
+        ctx.boton('olvidar').hidden = !bascula.configurada;
+        ctx.boton('reintentar').hidden = !bascula.configurada || ['lista', 'conectando'].includes(bascula.estado);
+      };
+      dejar = bascula.suscribir(pintar);
+      pintar();
+    },
+    alPulsar: async (valor, ctx) => {
+      if (valor === 'conectar') {
+        // Primero que nada: Chrome solo muestra los puertos durante el clic.
+        const resultado = await bascula.elegir();
+        if (resultado === 'lista') {
+          sonar('ok');
+          ctx.error(tx('Báscula conectada. Pon algo encima para probarla.'), 'info');
+        } else if (resultado === 'sin-respuesta') {
+          throw new Error(tx('Ese puerto no contestó como báscula: revisa que esté encendida y en ECR TYPE 5, y el cable.'));
+        }
+        return;
+      }
+      if (valor === 'reintentar') {
+        await bascula.reintentar();
+        return;
+      }
+      if (valor === 'olvidar') {
+        await bascula.olvidar();
+        ctx.cerrar('olvidada');
+      }
+    },
+  });
+  dejar?.();
+  if (r === 'olvidada') avisar(tx('Esta computadora ya no usa báscula.'), 'info');
 }
 
 async function agregarProducto(producto, { precioEtiqueta = null, upc = null } = {}) {
@@ -1116,12 +1385,13 @@ async function agregarProducto(producto, { precioEtiqueta = null, upc = null } =
   }
   if (producto.unidadVenta === 'peso') {
     if (multiplicador) avisar(tx('Producto por peso: el multiplicador no aplica.'), 'aviso');
-    if (!Number.isSafeInteger(producto.precioPorKgCentavos) || producto.precioPorKgCentavos <= 0) {
-      throw fallo(tx('«{nombre}» no tiene precio por kilo en el catálogo. Véndelo por departamento.', { nombre: nombreDeProducto(producto) }));
+    const precioLb = precioPorLibra(producto);
+    if (precioLb === null) {
+      throw fallo(tx('«{nombre}» no tiene precio por libra en el catálogo. Véndelo con Pesar o por departamento.', { nombre: nombreDeProducto(producto) }));
     }
-    const gramos = await pedirPeso(producto);
-    if (gramos === null) return;
-    agregarLinea(lineaDeProducto(producto, { pesoGramos: signo * gramos }));
+    const peso = await pedirPesoLb({ titulo: nombreDeProducto(producto) || producto.nombre, precioLb, claseFiscal: producto.claseFiscal });
+    if (!peso) return;
+    agregarLinea(lineaDeProducto(producto, { pesoMilesimasLb: signo * peso.milesimas, pesoManual: peso.manual }));
     return;
   }
   const cantidad = multiplicador ?? 1;
@@ -1256,9 +1526,22 @@ async function cambiarCantidad(linea) {
 
 async function cambiarPeso(linea) {
   const signo = estado.ticket.modo === 'devolucion' ? -1 : 1;
-  const gramos = await pedirPeso({ nombre: linea.nombre, marca: '', precioPorKgCentavos: linea.precioUnitarioCentavos, claseFiscal: linea.claseFiscal });
-  if (gramos === null) return;
-  linea.pesoGramos = signo * gramos;
+  if (lineaEnLibras(linea)) {
+    const peso = await pedirPesoLb({
+      titulo: tx('Volver a pesar · {nombre}', { nombre: nombreLinea(linea) }),
+      precioLb: linea.precioUnitarioCentavos,
+      claseFiscal: linea.claseFiscal,
+      repesar: true,
+      aceptar: tx('Aceptar'),
+    });
+    if (!peso) return;
+    linea.pesoMilesimasLb = signo * peso.milesimas;
+    linea.pesoManual = peso.manual;
+  } else {
+    const gramos = await pedirKilos(linea);
+    if (gramos === null) return;
+    linea.pesoGramos = signo * gramos;
+  }
   estado.resaltar = linea.id;
   cambio();
   eventoCantidad(linea);
@@ -1266,32 +1549,37 @@ async function cambiarPeso(linea) {
 
 async function cambiarPrecio(linea) {
   const devolucion = estado.ticket.modo === 'devolucion';
-  const porKg = linea.unidad === 'peso' ? '/kg' : '';
+  const porUnidad = linea.unidad === 'peso' ? porUnidadDePeso(linea) : '';
   if (linea.departamento && !linea.productoId) {
     // Venta libre: el precio lo tecleó la cajera; corregirlo no es un cambio de precio del catálogo.
-    const nuevo = await pedirPrecio({ titulo: `${tx('Corregir precio')} · ${nombreLinea(linea)}`, inicial: (linea.precioUnitarioCentavos / 100).toFixed(2) });
+    const nuevo = await pedirPrecio({
+      titulo: `${tx('Corregir precio')} · ${nombreLinea(linea)}`,
+      etiqueta: lineaEnLibras(linea) ? tx('Precio por libra') : tx('Precio'),
+      inicial: (linea.precioUnitarioCentavos / 100).toFixed(2),
+    });
     if (nuevo === null) return;
     const limite = estado.config.limiteVentaLibreCentavos;
-    if (!devolucion && limite > 0 && nuevo > limite) {
-      const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(nuevo), nombre: linea.nombre, limite: dinero(limite) }));
+    const importeNuevo = linea.unidad === 'peso' ? dividirRedondeado(Math.abs(pesoDeLinea(linea)) * nuevo, 1000) : nuevo;
+    if (!devolucion && limite > 0 && importeNuevo > limite) {
+      const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importeNuevo), nombre: linea.nombre, limite: dinero(limite) }));
       if (!autorizado) return;
     }
     const antes = linea.precioUnitarioCentavos;
     linea.precioUnitarioCentavos = nuevo;
     estado.resaltar = linea.id;
     cambio();
-    evento('precio', tEs('{nombre}: precio tecleado corregido de {antes} a {nuevo}', { nombre: linea.nombre, antes: dinero(antes), nuevo: dinero(nuevo) }), { importeCentavos: nuevo });
+    evento('precio', tEs('{nombre}: precio tecleado corregido de {antes} a {nuevo}', { nombre: linea.nombre, antes: `${dinero(antes)}${porUnidad}`, nuevo: `${dinero(nuevo)}${porUnidad}` }), { importeCentavos: nuevo });
     return;
   }
   const original = linea.precioOriginalCentavos ?? linea.precioUnitarioCentavos;
   const nuevo = await pedirPrecio({
     titulo: `${tx('Cambiar precio')} · ${nombreLinea(linea)}`,
-    etiqueta: linea.unidad === 'peso' ? tx('Precio nuevo por kg') : tx('Precio nuevo'),
-    nota: `${tx('Precio del catálogo: {precio}.', { precio: `${dinero(original)}${porKg}` })} ${estado.personal.rol === 'admin' ? '' : tx('Necesita la autorización de un administrador.')}`,
+    etiqueta: linea.unidad !== 'peso' ? tx('Precio nuevo') : (lineaEnLibras(linea) ? tx('Precio nuevo por lb') : tx('Precio nuevo por kg')),
+    nota: `${tx('Precio del catálogo: {precio}.', { precio: `${dinero(original)}${porUnidad}` })} ${estado.personal.rol === 'admin' ? '' : tx('Necesita la autorización de un administrador.')}`,
   });
   if (nuevo === null || nuevo === linea.precioUnitarioCentavos) return;
   const tipo = devolucion ? 'devolucion' : 'modificacion';
-  const autorizado = await asegurarAutorizacion(tipo, tEs('Cambio de precio: {nombre} {antes} → {nuevo}', { nombre: linea.nombre, antes: `${dinero(original)}${porKg}`, nuevo: `${dinero(nuevo)}${porKg}` }));
+  const autorizado = await asegurarAutorizacion(tipo, tEs('Cambio de precio: {nombre} {antes} → {nuevo}', { nombre: linea.nombre, antes: `${dinero(original)}${porUnidad}`, nuevo: `${dinero(nuevo)}${porUnidad}` }));
   if (!autorizado) return;
   const anterior = linea.precioUnitarioCentavos;
   linea.precioUnitarioCentavos = nuevo;
@@ -1299,7 +1587,7 @@ async function cambiarPrecio(linea) {
   estado.resaltar = linea.id;
   cambio();
   evento('precio', tEs('{nombre}: {antes} → {nuevo} (catálogo {original})', {
-    nombre: linea.nombre, antes: `${dinero(anterior)}${porKg}`, nuevo: `${dinero(nuevo)}${porKg}`, original: `${dinero(original)}${porKg}`,
+    nombre: linea.nombre, antes: `${dinero(anterior)}${porUnidad}`, nuevo: `${dinero(nuevo)}${porUnidad}`, original: `${dinero(original)}${porUnidad}`,
   }), { importeCentavos: nuevo });
 }
 
@@ -2141,8 +2429,8 @@ function fichaProducto(p) {
   const porPeso = p.unidadVenta === 'peso';
   return h('div', { class: 'ficha-producto' },
     h('div', { class: 'ficha-producto__nombre', text: nombreDeProducto(p) }),
-    h('div', { class: 'ficha-producto__precio' }, porPeso ? `${dinero(p.precioPorKgCentavos ?? 0)}` : dinero(p.precioCentavos ?? 0),
-      h('small', { text: `${porPeso ? tx('por kg') : tx('cada uno')}${p.claseFiscal === 'gravado' ? ` + ${estado.config.impuestoNombre}` : ` · ${tx('sin impuesto')}`}` })),
+    h('div', { class: 'ficha-producto__precio' }, porPeso ? dinero(precioPorLibra(p) ?? 0) : dinero(p.precioCentavos ?? 0),
+      h('small', { text: `${porPeso ? tx('por lb') : tx('cada uno')}${p.claseFiscal === 'gravado' ? ` + ${estado.config.impuestoNombre}` : ` · ${tx('sin impuesto')}`}` })),
     h('div', { class: 'ficha-producto__detalle', text: [p.presentacion, p.descriptor].filter(Boolean).join(' · ') || ' ' }),
     h('div', { class: 'ficha-producto__detalle', text: detalleProducto(p) || ' ' }));
 }
@@ -2254,6 +2542,7 @@ const MENU_MAS = [
   { valor: 'reimprimir', texto: tx('Reimprimir último ticket'), icono: 'imprimir' },
   { valor: 'tickets', texto: tx('Tickets del turno'), icono: 'buscar' },
   { valor: 'cajon', texto: tx('Abrir cajón'), icono: 'cajon' },
+  { valor: 'bascula', texto: tx('Báscula'), icono: 'bascula' },
   { valor: 'retiro', texto: tx('Retiro de efectivo'), icono: 'cobrar' },
   { valor: 'entrada', texto: tx('Entrada de efectivo'), icono: 'cobrar' },
   { valor: 'pago', texto: tx('Pago desde caja'), icono: 'tarjeta' },
@@ -2291,6 +2580,7 @@ async function menuMas() {
       return undefined;
     case 'tickets': return ticketsDelTurno();
     case 'cajon': return abrirCajon();
+    case 'bascula': return dialogoBascula();
     case 'retiro':
     case 'entrada':
     case 'pago':
@@ -2311,12 +2601,13 @@ function nodoLinea(l) {
   const clases = ['linea'];
   if (l.id === estado.seleccion) clases.push('linea--seleccionada');
   if (l.id === estado.resaltar) clases.push('linea--nueva');
-  if ((l.cantidad ?? 0) < 0 || (l.pesoGramos ?? 0) < 0) clases.push('linea--negativa');
+  if ((l.unidad === 'peso' ? pesoDeLinea(l) ?? 0 : l.cantidad ?? 0) < 0) clases.push('linea--negativa');
   const detalle = l.unidad === 'peso'
-    ? `${formatearPeso(l.pesoGramos)} × ${dinero(l.precioUnitarioCentavos)}/kg`
+    ? `${textoPesoDeLinea(l)} × ${dinero(l.precioUnitarioCentavos)}${porUnidadDePeso(l)}`
     : `${l.cantidad} × ${dinero(l.precioUnitarioCentavos)}`;
   const marcas = [];
   if (l.claseFiscal === 'gravado') marcas.push(h('span', { class: 'marca-tx', text: '+Tx' }));
+  if (l.pesoManual === true) marcas.push(h('span', { class: 'marca-precio', text: tx('Peso tecleado') }));
   if (l.departamento) marcas.push(h('span', { class: 'marca-precio', text: tc('linea', 'Venta libre') }));
   if (l.precioOriginalCentavos !== null && l.precioOriginalCentavos !== undefined) marcas.push(h('span', { class: 'marca-precio', text: tx('Precio cambiado · era {precio}', { precio: dinero(l.precioOriginalCentavos) }) }));
   if (l.descuento) marcas.push(h('span', { class: 'marca-desc', text: tx('Desc. {descuento}', { descuento: describirDescuento(l.descuento) }) }));
@@ -2386,11 +2677,17 @@ function pintarTicket() {
 
 function pintarDepartamentos() {
   const config = estado.config;
-  $('deptos').replaceChildren(...config.departamentos.map((d) => h('button', {
+  const teclas = config.departamentos.map((d) => h('button', {
     type: 'button',
     class: `depto depto--${d.color}`,
     dataset: { depto: d.id },
-  }, h('span', { text: nombreDepartamento(d) }), h('small', { text: d.claseFiscal === 'gravado' ? `+${config.impuestoNombre}` : tx('Sin impuesto') }))));
+  }, h('span', { text: nombreDepartamento(d) }), h('small', { text: d.claseFiscal === 'gravado' ? `+${config.impuestoNombre}` : tx('Sin impuesto') })));
+  // Con báscula: «Pesar» algo que no está en el catálogo (peso × precio por libra).
+  if (bascula.configurada) {
+    teclas.unshift(h('button', { type: 'button', class: 'depto depto--pesar', id: 'btn-pesar', dataset: { pesar: '1' } },
+      h('span', null, icono('bascula'), tx('Pesar')), h('small', { text: tx('Sin producto: peso × precio por lb') })));
+  }
+  $('deptos').replaceChildren(...teclas);
 }
 
 function construirTecladoVenta() {
@@ -2536,6 +2833,10 @@ function conectarEventos() {
     else for (const c of t) escribir(c);
   });
   $('deptos').addEventListener('click', (e) => {
+    if (e.target.closest('[data-pesar]')) {
+      encolar(pesarSinProducto);
+      return;
+    }
     const boton = e.target.closest('[data-depto]');
     if (!boton) return;
     const depto = estado.config.departamentos.find((d) => d.id === boton.dataset.depto);
@@ -2565,6 +2866,9 @@ function conectarEventos() {
   $('btn-cobrar').addEventListener('click', () => encolar(cobrarTicket));
   $('btn-cancelar-ticket').addEventListener('click', () => encolar(cancelarTicket));
   $('btn-bloquear').addEventListener('click', bloquear);
+  $('barra-bascula').addEventListener('click', () => {
+    if (estado.pantalla === 'venta' && !estado.bloqueada) encolar(dialogoBascula);
+  });
   $('btn-reimprimir').addEventListener('click', () => {
     if (estado.cobrado) imprimirVenta(estado.cobrado, { copia: true });
   });
@@ -2622,6 +2926,8 @@ async function arrancar() {
   conectarEventos();
   construirTecladoVenta();
   tic();
+  bascula.suscribir(pintarBascula);
+  bascula.iniciar().catch((error) => console.warn('No se pudo conectar la báscula', error));
   estado.asignacion = local.leerAsignacion();
   if (!estado.asignacion) {
     mostrarConfigurar();

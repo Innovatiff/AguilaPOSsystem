@@ -58,10 +58,24 @@ describe('validarProducto', () => {
   it('rechaza precios que no sean enteros en centavos', () => {
     assert.match(validarProducto({ ...productoValido(), precioCentavos: 4.99 }).join(' '), /entero en centavos/);
   });
-  it('exige precio por kilo en productos por peso y lo prohíbe por pieza', () => {
-    assert.match(validarProducto({ ...productoValido(), unidadVenta: 'peso' }).join(' '), /precio por kilo/);
+  it('exige precio por libra en productos por peso y lo prohíbe por pieza', () => {
+    assert.match(validarProducto({ ...productoValido(), unidadVenta: 'peso' }).join(' '), /precio por libra/);
+    assert.deepEqual(validarProducto({ ...productoValido(), upc: null, unidadVenta: 'peso', precioPorLbCentavos: 299, precioCentavos: 0 }), []);
+    assert.match(validarProducto({ ...productoValido(), precioPorLbCentavos: 100 }).join(' '), /no lleva precio por libra/);
+    assert.match(validarProducto({ ...productoValido(), precioPorKgCentavos: 100 }).join(' '), /no lleva precio por libra/);
+    assert.match(validarProducto({ ...productoValido(), unidadVenta: 'peso', precioPorLbCentavos: 2.99 }).join(' '), /precio por libra/);
+    assert.match(validarProducto({ ...productoValido(), unidadVenta: 'peso', precioPorLbCentavos: 0 }).join(' '), /precio por libra/);
+  });
+  it('acepta los de antes por kilo, pero nunca kilo y libra a la vez', () => {
     assert.deepEqual(validarProducto({ ...productoValido(), upc: null, unidadVenta: 'peso', precioPorKgCentavos: 1599, precioCentavos: 0 }), []);
-    assert.match(validarProducto({ ...productoValido(), precioPorKgCentavos: 100 }).join(' '), /no lleva precio por kilo/);
+    assert.match(validarProducto({ ...productoValido(), unidadVenta: 'peso', precioPorLbCentavos: 725, precioPorKgCentavos: 1599 }).join(' '), /precio por libra/);
+  });
+  it('armarProducto lleva precio por libra solo si es por peso', () => {
+    const porPeso = armarProducto({ nombre: 'PLATANO', precioCentavos: 69, unidadVenta: 'peso', precioPorLbCentavos: 69, claseFiscal: 'tasaCero' }, 'a@b.c');
+    assert.equal(porPeso.precioPorLbCentavos, 69);
+    assert.equal(porPeso.precioPorKgCentavos, null);
+    const porPieza = armarProducto({ nombre: 'PLATANO', precioCentavos: 69, unidadVenta: 'pieza', precioPorLbCentavos: 69, claseFiscal: 'tasaCero' }, 'a@b.c');
+    assert.equal(porPieza.precioPorLbCentavos, null);
   });
   it('valida UPC, PLU, clase fiscal y fecha de impresión', () => {
     assert.match(validarProducto({ ...productoValido(), upc: '12345' }).join(' '), /UPC-A/);
