@@ -771,15 +771,17 @@ it with a real ruler:
 
 - **Correct**: the ruler measures 48 (or 72) mm, both ends print, the prices on
   the right are whole.
-- **Everything at about half size, in the left half of the paper** (the
-  Windows test page shows it too: big blank band on the right, long words cut
-  in the middle of the paper): the driver is drawing the page smaller than the
-  printer prints it. In Windows, printer → Printing preferences → Advanced
-  (and Printer properties → Advanced → Printing defaults, which is what the
-  Windows test page uses): paper size = the roll (a 58 mm size such as
-  "58(48) × 3276 mm", not Letter, A4 or 80 mm) and the highest print quality,
-  203 × 203 dpi. If it stays small, remove the printer and install the maker's
-  driver for that exact model and width.
+- **Printed only on the left part of the paper, wide blank band on the
+  right** (the Windows test page too): the Windows driver is for a narrower
+  roll than the printer, e.g. the 58 mm driver (POS-58) on an 80 mm printer,
+  which sends only 48 mm. Measure the paper (80 mm ≈ 8 cm, 58 mm ≈ 5.7 cm),
+  pick the driver for that width (Printer properties → Advanced → Driver, e.g.
+  POS-80C), set its paper size to that roll in Printing preferences → Advanced
+  and in Advanced → Printing defaults (e.g. 80(72) × 3276 mm), and choose the
+  same width in Configuración.
+- **Everything at about half size**: the driver's print quality is not
+  203 × 203 dpi, or the driver is not this printer's; install the maker's
+  driver for the exact model.
 - **Right end missing** (cut prices): the paper chosen is wider than the roll
   (an 80 mm size or driver on a 58 mm printer) or Chrome's margins are not
   None.
