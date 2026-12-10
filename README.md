@@ -364,16 +364,25 @@ converted to the pound ($5.49/kg = $2.49/lb), and Productos offers admins a
 
 **Setting up the Kilotech KRS-SWP** (once per register):
 
-1. On the scale, choose **ECR TYPE 5** (NCI): turn it off, hold **ZERO** and
-   turn it on; at "U SEt" press ZERO, change the number with **TARE** and save
-   with ZERO. TYPE 4 (NCI) and TYPE 6 (CAS) work too.
-2. Set the scale to **pounds (lb)**. In kilos or ounces the register does not
-   take the weight and says so.
+1. The scale has to be in **pounds (lb)** and on communication **TYPE 5**
+   (NCI General). It leaves the factory in kilos and TYPE 0, which the
+   register does not read. On the KRS-SWP both settings exist only in its
+   calibration mode (the calibration key under the scale, then the test
+   weights, then "U" for the unit and "TypE" for the protocol), so ask the
+   dealer or the technician who inspects the scale to set them, **before**
+   the inspection seal goes on: changing them later means breaking the seal.
+   (A scale with the red "NOT FOR USE IN TRADE UNTIL INSPECTED" sticker can't
+   be used to sell by weight until that inspection.) TYPE 4 (NCI) and TYPE 6
+   (CAS) work too.
+2. In kilos or ounces the register does not take the weight and says so.
 3. Plug the 9-pin serial cable into the PC's COM port, or into a USB-serial
    adapter (install the adapter's driver if Windows asks). Some scales need a
    crossed (null-modem) cable: if it does not answer, try one.
 4. In the register (Chrome or Edge): **Más (F9) → Báscula → Conectar báscula**
-   and pick the scale's port from Chrome's list. The register tries NCI
+   and pick the scale's port from Chrome's list. An empty list means the PC
+   does not see the cable or adapter (check the adapter's driver); no list at
+   all means serial ports are blocked for the site in Chrome's settings. If
+   the list closes without a port, the register says so. The register tries NCI
    (9600 baud, 7 data bits, even parity) and CAS (9600, 8N1) and keeps the
    one that answers. From then on it connects by itself when the register
    opens and when the cable is plugged back in. "Olvidar báscula" removes it

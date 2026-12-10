@@ -1308,9 +1308,9 @@ async function dialogoBascula() {
   const peso = h('output', { class: 'pesaje__peso pesaje__peso--chico', id: 'bascula-peso' });
   const conexion = h('p', { class: 'dlg__nota', id: 'bascula-conexion' });
   const instrucciones = h('ol', { class: 'dlg__nota instrucciones-bascula' },
-    h('li', { text: tx('En la báscula elige ECR TYPE 5: apágala, mantén ZERO y enciéndela. Cuando diga «U SEt» toca ZERO; cambia el número con TARE y guarda con ZERO.') }),
-    h('li', { text: tx('Pon la báscula en libras (lb).') }),
+    h('li', { text: tx('La báscula tiene que estar en libras (lb) y en el protocolo TYPE 5 (NCI General). En la Kilotech KRS-SWP eso solo se cambia en su modo de calibración (botón debajo de la báscula y pesas de prueba): pídeselo al técnico que la inspecciona y la sella.') }),
     h('li', { text: tx('Conecta el cable serial de 9 pines (o el adaptador USB-serial) y toca «Conectar báscula». Elige el puerto de la báscula de la lista.') }),
+    h('li', { text: tx('Si la lista sale vacía, esta computadora no ve el cable: revisa el adaptador USB-serial y su controlador.') }),
     h('li', { text: tx('Si no contesta, revisa el cable: algunas básculas necesitan un cable cruzado (null-modem).') }));
   let dejar = null;
   const r = await abrirDialogo({
@@ -1354,6 +1354,9 @@ async function dialogoBascula() {
           ctx.error(tx('Báscula conectada. Pon algo encima para probarla.'), 'info');
         } else if (resultado === 'sin-respuesta') {
           throw new Error(tx('Ese puerto no contestó como báscula: revisa que esté encendida y en ECR TYPE 5, y el cable.'));
+        } else if (resultado === 'cancelado') {
+          // Se cerró la lista sin elegir, salió vacía o Chrome no la mostró: que no parezca que el botón no hace nada.
+          ctx.error(tx('No se eligió ningún puerto. Si la lista salió vacía, esta computadora no ve el cable de la báscula. Si no salió ninguna lista, revisa en la configuración de Chrome que esta página pueda usar puertos serie.'), 'aviso');
         }
         return;
       }

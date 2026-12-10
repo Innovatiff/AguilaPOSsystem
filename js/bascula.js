@@ -5,7 +5,8 @@
  * y desde entonces la caja se conecta sola al abrir.
  *
  * Probada con el protocolo de la Kilotech KRS-SWP (manual «SW ECR protocol»),
- * que la báscula elige en su menú ECR TYPE:
+ * que la báscula elige con «TypE» (en la KRS-SWP, igual que kg/lb, solo en su
+ * modo de calibración; de fábrica viene en kg y TypE 0, que aquí no se lee):
  *  - NCI (TYPE 5 «NCI General», recomendado; también TYPE 4): 9600 baudios,
  *    7 bits, paridad par, 1 de parada. La caja manda «W» CR y la báscula
  *    contesta LF «1.234 LB» CR LF [S] b1 b2 CR ETX. b1: bit 0 en movimiento,

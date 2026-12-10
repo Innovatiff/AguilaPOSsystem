@@ -233,7 +233,20 @@ const ESPERANDO = 'dialog[open].dlg--pesaje';
     /No hay báscula conectada/.test(await page.textContent('#bascula-situacion')) && /todavía no tiene báscula/.test(await page.textContent('#bascula-conexion'))
     && await abierto(page).locator('.dlg__pie button', { hasText: 'Conectar báscula' }).isVisible()
     && !(await abierto(page).locator('.dlg__pie button', { hasText: 'Olvidar báscula' }).isVisible()));
-  await poner(page, { responde: false });
+  const instrucciones = await abierto(page).locator('.instrucciones-bascula').textContent();
+  v.ok('las instrucciones son las de la KRS-SWP (libras y TYPE 5 los pone el técnico en calibración; nada de ZERO/TARE)',
+    /libras \(lb\) y en el protocolo TYPE 5/.test(instrucciones) && /modo de calibración/.test(instrucciones) && /lista sale vacía/.test(instrucciones) && !/TARE|U SEt/.test(instrucciones), instrucciones);
+  // Cerrar la lista de puertos sin elegir (o lista vacía): lo dice, no se queda callado.
+  await poner(page, { cancelar: true });
+  await pulsarEnDialogo(page, 'Conectar báscula');
+  await page.waitForFunction(() => /No se eligió ningún puerto/.test(document.querySelector('dialog[open] .mensaje-pos[role="alert"]')?.textContent ?? ''), null, { timeout: 15000 });
+  v.ok('sin elegir puerto avisa qué revisar, sin abrir ni guardar nada',
+    (await abierto(page).locator('.mensaje-pos[role="alert"]').getAttribute('data-tipo')) === 'aviso'
+    && /lista salió vacía/.test(await abierto(page).locator('.mensaje-pos[role="alert"]').textContent())
+    && (await page.evaluate(() => window.__bascula.aperturas.length)) === 0
+    && (await page.evaluate((k) => localStorage.getItem(k), CLAVE_BASCULA)) === null
+    && await abierto(page).locator('.dlg__pie button', { hasText: 'Conectar báscula' }).isEnabled());
+  await poner(page, { cancelar: false, responde: false });
   await pulsarEnDialogo(page, 'Conectar báscula');
   await page.waitForFunction(() => /no contestó como báscula/.test(document.querySelector('dialog[open] .mensaje-pos[role="alert"]')?.textContent ?? ''), null, { timeout: 15000 });
   const aperturasMudas = await page.evaluate(() => window.__bascula.aperturas.join());
