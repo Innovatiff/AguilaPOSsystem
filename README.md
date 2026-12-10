@@ -172,7 +172,9 @@ Once per Firebase project:
    - **Configuración**: tax name and rate (HST 13 %), suggested opening float,
      open-price limit, blind count, receipt width (80/58 mm) and footer, and the
      department keys of the register (each with its name in Spanish and,
-     optionally, in English; the factory ones come with both).
+     optionally, in English; the factory ones come with both). **Imprimir
+     recibo de prueba** checks the receipt printer of the computer you are on
+     (see *Receipts* below).
 6. On each register computer, open `https://<site>/caja/` in Chrome: an admin
    signs in with their email and PIN (or password) and picks which register
    that computer is. Done once per computer: it stores the register and the
@@ -281,7 +283,8 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
   Windows default printer. Receipts print through Chrome's normal print
   pipeline (`@media print`, `css/recibo.css`); no ESC/POS. For receipts without
   a dialog, launch Chrome with `--kiosk-printing` (see *Direct printing* below)
-  and print once from the dialog with the receipt printer, margins None.
+  and print once from the dialog with the receipt printer, margins None (the
+  test receipt in Configuración is the easy way to do it).
 - **Cash drawer** connected to the receipt printer: enable "open cash drawer"
   (Cash drawer / Peripheral device) in the printer driver, so every printed
   receipt or slip opens it. "Abrir cajón" prints a small slip for that reason.
@@ -759,6 +762,35 @@ driver choose the roll paper size (e.g. 80 × 3276 mm) and turn on cutting at th
 end of the document / skipping blank space, so the paper is cut right after
 the receipt; and turn on "open cash drawer" so the drawer opens with each
 receipt.
+
+To check a printer, **Configuración → Recibo → Imprimir recibo de prueba**
+prints the sample sale of the preview (nothing is saved) with the roll width
+chosen on the page, even before saving, and a millimetre ruler exactly as wide
+as the printable area: 48 mm on a 58 mm roll, 72 mm on an 80 mm roll. Measure
+it with a real ruler:
+
+- **Correct**: the ruler measures 48 (or 72) mm, both ends print, the prices on
+  the right are whole.
+- **Everything at about half size, in the left half of the paper** (the
+  Windows test page shows it too: big blank band on the right, long words cut
+  in the middle of the paper): the driver is drawing the page smaller than the
+  printer prints it. In Windows, printer → Printing preferences → Advanced
+  (and Printer properties → Advanced → Printing defaults, which is what the
+  Windows test page uses): paper size = the roll (a 58 mm size such as
+  "58(48) × 3276 mm", not Letter, A4 or 80 mm) and the highest print quality,
+  203 × 203 dpi. If it stays small, remove the printer and install the maker's
+  driver for that exact model and width.
+- **Right end missing** (cut prices): the paper chosen is wider than the roll
+  (an 80 mm size or driver on a 58 mm printer) or Chrome's margins are not
+  None.
+- **Small and centred, or scaled**: Chrome's Scale is not Default (100 %).
+- First rule out the printer itself: switched off, hold FEED and switch it
+  on; it prints its own self-test across the full width. If that page is also
+  cut, it is the paper (reload the roll, close the cover firmly) or the printer.
+
+The Windows test page is laid out for office paper: on a 58 mm roll its long
+lines (computer name, file paths) are always cut, even when everything is
+right, so judge by the test receipt.
 
 ### Direct printing, no dialog
 

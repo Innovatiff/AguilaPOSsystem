@@ -2850,6 +2850,14 @@ dialog.editor--turno {
   margin-top: 10px;
 }
 
+.prueba-recibo {
+  margin: 12px 0 16px;
+}
+
+.prueba-recibo .nota {
+  margin: 8px 0 0;
+}
+
 .vista-deptos {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

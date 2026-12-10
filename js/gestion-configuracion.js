@@ -12,7 +12,7 @@ import { COLORES_DEPARTAMENTO, MAXIMO_DEPARTAMENTOS, MAXIMO_NOMBRE_DEPARTAMENTO,
 import { calcularTicket, lineaDeProducto, lineaDeDepartamento, registrarPago, armarVenta, puntosBaseDesdeTexto, formatearPorcentaje, folioVenta, claveDia } from './ticket.js';
 import { centavosDesdeTexto, textoDesdeCentavos } from './precios.js';
 import { normalizarTexto } from './esquema.js';
-import { reciboVenta } from './recibo.js';
+import { reciboVenta, reciboPrueba, imprimir } from './recibo.js';
 import { mostrarMensaje } from './bo.js';
 import { t } from './idioma.js';
 
@@ -70,6 +70,8 @@ function montoDesdeTexto(texto, campo) {
   }
 }
 
+const papelElegido = () => Number(document.querySelector('input[name="papel"]:checked')?.value ?? 80);
+
 /** Lee el formulario; lanza Error con el mensaje si algo no es válido. */
 function leerFormulario() {
   const impuestoNombre = $('k-impuesto-nombre').value.trim();
@@ -86,7 +88,7 @@ function leerFormulario() {
     fondoSugeridoCentavos: montoDesdeTexto($('k-fondo').value, t('Fondo sugerido')),
     limiteVentaLibreCentavos: montoDesdeTexto($('k-limite').value, t('Límite de venta libre')),
     conteoCiego: $('k-ciego').checked,
-    papelRecibo: Number(document.querySelector('input[name="papel"]:checked')?.value ?? 80),
+    papelRecibo: papelElegido(),
     reciboPie: $('k-pie').value.trim(),
     departamentos: departamentos.map((d) => ({ id: d.id, nombre: d.nombre.trim(), nombreEn: (d.nombreEn ?? '').trim() || null, claseFiscal: d.claseFiscal, color: d.color })),
   };
@@ -172,13 +174,17 @@ $('btn-agregar-depto').addEventListener('click', () => {
 
 // ------------------------------------------------------------- vista previa
 
-function pintarVista() {
-  let config;
+/** La configuración del formulario; si algún campo no es válido, la guardada. */
+function configEnPantalla() {
   try {
-    config = configConDefectos(leerFormulario());
+    return configConDefectos(leerFormulario());
   } catch {
-    config = configConDefectos(guardada);
+    return configConDefectos(guardada);
   }
+}
+
+/** Venta de muestra de la vista previa y del recibo de prueba (no se guarda). */
+function ventaDeMuestra(config) {
   const demo = [
     lineaDeProducto({ id: 'demo-1', upc: '633148100013', nombre: 'Clásico', marca: 'Tajín', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' }, { cantidad: 2 }),
     lineaDeProducto({ id: 'demo-2', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorKgCentavos: 549, claseFiscal: 'tasaCero' }, { pesoGramos: 1250 }),
@@ -187,11 +193,15 @@ function pintarVista() {
   const calculo = calcularTicket(demo, { tasaImpuestoBP: config.tasaImpuestoBP });
   const { pago } = registrarPago(calculo.totalCentavos, [], { metodo: 'efectivo', montoCentavos: Math.ceil(calculo.totalCentavos / 1000) * 1000 + 1000 });
   const ahora = new Date();
-  const venta = armarVenta(calculo, [pago], {
+  return armarVenta(calculo, [pago], {
     folio: folioVenta(ahora, 1, 42), numero: 42, dia: claveDia(ahora), tipo: 'venta', turno: 'demo', caja: 'demo', cajaNombre: 'Caja 1',
     numeroCaja: 1, tienda: tienda?.id ?? 'demo', tiendaNombre: tienda?.nombre ?? 'Águila Marketplace', cajero: '100123', cajeroNombre: 'María', fecha: ahora,
   });
-  const recibo = reciboVenta(venta, { tienda, config });
+}
+
+function pintarVista() {
+  const config = configEnPantalla();
+  const recibo = reciboVenta(ventaDeMuestra(config), { tienda, config });
   recibo.classList.add('recibo--vista');
   $('vista-recibo').replaceChildren(recibo);
   $('vista-deptos').replaceChildren(...config.departamentos.map((d) => h('span', {
@@ -199,6 +209,13 @@ function pintarVista() {
     style: `background:${COLOR_TECLA[d.color]}`,
   }, h('strong', { text: nombreDepartamento(d) }), h('small', { text: d.claseFiscal === 'gravado' ? `+${config.impuestoNombre}` : t('Sin impuesto') }))));
 }
+
+// La impresora de esta computadora, con el ancho elegido aunque aún no se
+// guarde (o aunque otro campo tenga un error).
+$('btn-prueba-recibo').addEventListener('click', () => {
+  const config = { ...configEnPantalla(), papelRecibo: papelElegido() };
+  imprimir(reciboPrueba(ventaDeMuestra(config), { tienda, config }));
+});
 
 // ------------------------------------------------------------- guardar
 

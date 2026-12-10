@@ -346,6 +346,37 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   v.ok('cada tecla tiene su nombre en inglés (las de fábrica ya lo traen)', (await page.inputValue('#tabla-deptos tbody tr:first-child input[lang="en"]')) === 'Grocery');
   v.ok('la vista previa refleja los cambios antes de guardar', /Vuelva pronto/.test(await page.textContent('#vista-recibo')) && /Tortillería/.test(await page.textContent('#vista-deptos')));
   await page.screenshot({ path: `${c.SALIDA}/bo-configuracion.png`, fullPage: true });
+
+  // recibo de prueba: con el ancho elegido (58 mm) aunque aún no se guarde
+  await page.check('input[name="papel"][value="58"]');
+  const impresionesAntes = (await page.evaluate(() => window.__impresiones)).length;
+  await page.click('#btn-prueba-recibo');
+  const textoPrueba = await ultimaImpresion();
+  const prueba = await page.$eval('#zona-impresion', (zona) => {
+    const r = zona.querySelector('.recibo');
+    return { recibos: zona.children.length, papel: r?.dataset.papel, prueba: r?.classList.contains('recibo--prueba'), regla: r?.querySelector('svg.recibo__regla')?.getAttribute('width') };
+  });
+  v.ok('«Imprimir recibo de prueba» imprime una vez la venta de muestra marcada como prueba, con la regla de 48 mm del rollo de 58 mm',
+    (await page.evaluate(() => window.__impresiones)).length === impresionesAntes + 1 && /RECIBO DE PRUEBA/.test(textoPrueba) && /NO ES UNA VENTA/.test(textoPrueba)
+    && /Rollo de 58 mm: la regla debe medir 48 mm/.test(textoPrueba) && /TOTAL/.test(textoPrueba) && /Aguacate/.test(textoPrueba)
+    && prueba.recibos === 1 && prueba.papel === '58' && prueba.prueba && prueba.regla === '48mm', JSON.stringify(prueba));
+  await page.evaluate(() => document.body.classList.add('imprimiendo'));
+  await page.emulateMedia({ media: 'print' });
+  const enPapel = await page.$eval('#zona-impresion .recibo', (r) => ({
+    recibo: r.getBoundingClientRect().width, regla: r.querySelector('svg.recibo__regla').getBoundingClientRect().width, desborde: r.scrollWidth - r.clientWidth,
+    soloRecibo: [...document.body.children].every((n) => n.id === 'zona-impresion' || getComputedStyle(n).display === 'none'),
+  }));
+  const mm48 = (48 / 25.4) * 96;
+  v.ok('en papel: el recibo y la regla miden 48 mm, nada se sale y solo sale el recibo',
+    Math.abs(enPapel.recibo - mm48) < 0.5 && Math.abs(enPapel.regla - mm48) < 0.5 && enPapel.desborde === 0 && enPapel.soloRecibo, JSON.stringify(enPapel));
+  await page.locator('#zona-impresion .recibo').screenshot({ path: `${c.SALIDA}/bo-recibo-prueba-58.png` });
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => document.body.classList.remove('imprimiendo'));
+  await page.check('input[name="papel"][value="80"]');
+  await page.click('#btn-prueba-recibo');
+  v.ok('con 80 mm, la regla mide 72 mm', /Rollo de 80 mm: la regla debe medir 72 mm/.test(await ultimaImpresion())
+    && (await page.getAttribute('#zona-impresion svg.recibo__regla', 'width')) === '72mm');
+
   await page.click('#k-guardar');
   await page.waitForFunction(() => /guardada/.test(document.getElementById('k-mensaje').textContent), null, { timeout: 15000 });
   const config = await c.leerDoc('config/pos');

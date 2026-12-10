@@ -5,7 +5,7 @@
    ===================================================================== */
 :root {
   --recibo-ancho-papel: 80mm;   /* rollo de 80 mm (referencia para las pruebas en PDF) */
-  --recibo-ancho-util: 72mm;    /* área imprimible del cabezal (80 mm → 72 mm) */
+  --recibo-ancho-util: 72mm;    /* área imprimible del cabezal (80 mm → 72 mm); igual a ANCHO_IMPRIMIBLE_MM en js/recibo.js */
   --recibo-margen-superior: 2mm;
   --recibo-margen-inferior: 6mm; /* hueco antes del corte */
   --recibo-letra: 9pt;
@@ -158,6 +158,13 @@
 .recibo__folio {
   margin-top: 0.5mm;
   letter-spacing: 0.08em;
+}
+
+/* Recibo de prueba (Configuración): regla del ancho imprimible, que mide
+   lo mismo que --recibo-ancho-util (ANCHO_IMPRIMIBLE_MM en js/recibo.js). */
+.recibo__regla {
+  display: block;
+  margin: 1.2mm 0 0.8mm;
 }
 
 .recibo__firma {

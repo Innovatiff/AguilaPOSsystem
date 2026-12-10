@@ -150,6 +150,9 @@ export const ADMIN = Object.freeze({
   'Ancho del rollo': 'Roll width',
   '80 mm': '80 mm',
   '58 mm': '58 mm',
+  'Imprimir recibo de prueba': 'Print test receipt',
+  'Prueba la impresora de recibos de esta computadora con el ancho elegido, aunque aún no lo guardes. La regla del recibo debe medir 48 mm en el rollo de 58 mm, o 72 mm en el de 80 mm, y salir completa. En el diálogo de impresión: la impresora de recibos, el papel del rollo, márgenes «Ninguno», escala predeterminada y sin encabezados ni pies de página.':
+    'Tests this computer’s receipt printer with the width chosen above, even before you save it. The ruler on the receipt must measure 48 mm on a 58 mm roll, or 72 mm on an 80 mm roll, and print in full. In the print dialog: the receipt printer, the roll paper size, margins “None”, default scale, and no headers or footers.',
   'Mensaje al pie del recibo': 'Receipt footer message',
   'El nombre, la dirección, el teléfono, el correo y el número de HST del encabezado se cambian en': 'The name, address, phone, email and HST number in the header are changed in',
   'Teclas de departamento': 'Department Keys',

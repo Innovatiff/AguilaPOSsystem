@@ -234,6 +234,63 @@ export function comprobanteApertura(turno, { tienda = null, config = {} } = {}) 
   return r;
 }
 
+/** Ancho imprimible de cada rollo, en mm: el mismo que --recibo-ancho-util en css/recibo.css. */
+export const ANCHO_IMPRIMIBLE_MM = Object.freeze({ 80: 72, 58: 48 });
+
+/**
+ * Regla del ancho imprimible para el recibo de prueba: una raya por
+ * milímetro, más larga cada 5 y con número cada 10, y un tope en cada orilla.
+ * En papel debe medir exactamente `anchoMm`. Si sale más corta, el
+ * controlador está achicando la impresión. Si le falta una orilla, el papel
+ * elegido no es el del rollo.
+ */
+function reglaMilimetros(anchoMm) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const nodo = (etiqueta, atributos) => {
+    const n = document.createElementNS(ns, etiqueta);
+    for (const [clave, valor] of Object.entries(atributos)) n.setAttribute(clave, String(valor));
+    return n;
+  };
+  const alto = 7;
+  let rayas = `M0 0.125H${anchoMm}`;
+  for (let mm = 1; mm < anchoMm; mm += 1) rayas += `M${mm} 0V${mm % 10 === 0 ? 3.6 : mm % 5 === 0 ? 2.6 : 1.5}`;
+  const svg = nodo('svg', {
+    xmlns: ns, viewBox: `0 0 ${anchoMm} ${alto}`, width: `${anchoMm}mm`, height: `${alto}mm`,
+    class: 'recibo__regla', 'data-mm': anchoMm, role: 'img', 'aria-label': t('Regla de {mm} mm', { mm: anchoMm }),
+  });
+  svg.append(
+    nodo('path', { d: rayas, fill: 'none', stroke: '#000', 'stroke-width': 0.25, 'shape-rendering': 'crispEdges' }),
+    nodo('path', { d: `M0.4 0V${alto}M${anchoMm - 0.4} 0V${alto}`, fill: 'none', stroke: '#000', 'stroke-width': 0.8, 'shape-rendering': 'crispEdges' }),
+  );
+  for (let mm = 10; mm < anchoMm; mm += 10) {
+    const numero = nodo('text', { x: mm, y: 6.4, 'font-size': 2.4, 'font-family': 'Arial, sans-serif', 'text-anchor': 'middle', fill: '#000' });
+    numero.textContent = String(mm);
+    svg.append(numero);
+  }
+  return svg;
+}
+
+/**
+ * Recibo de prueba de la impresora (Configuración → Recibo): la venta de
+ * muestra de la vista previa, marcada como prueba, con la regla del ancho
+ * imprimible bajo el encabezado. No es una venta: no se guarda nada.
+ */
+export function reciboPrueba(venta, { tienda = null, config = {} } = {}) {
+  const r = reciboVenta(venta, { tienda, config });
+  r.classList.add('recibo--prueba');
+  const papel = r.dataset.papel === '58' ? 58 : 80;
+  const anchoMm = ANCHO_IMPRIMIBLE_MM[papel];
+  const prueba = el('section', 'recibo__prueba');
+  prueba.append(
+    el('div', 'recibo__titulo', t('RECIBO DE PRUEBA')),
+    el('div', 'recibo__marca', t('*** NO ES UNA VENTA ***')),
+    reglaMilimetros(anchoMm),
+    el('div', 'recibo__nota', t('Rollo de {papel} mm: la regla debe medir {mm} mm y salir completa, con sus dos orillas.', { papel, mm: anchoMm })),
+  );
+  r.querySelector('.recibo__encabezado').after(prueba);
+  return r;
+}
+
 /**
  * Imprime un comprobante con el diálogo del navegador (o directo con
  * --kiosk-printing). Solo se imprime #zona-impresion (ver css/recibo.css).
