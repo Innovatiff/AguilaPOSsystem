@@ -43,12 +43,31 @@ function base(personal, extra) {
   };
 }
 
-/** Pide el alta de un producto nuevo, sin precio. */
-export function pedirAlta(datos, personal, motivo = '') {
+/**
+ * Lo que se cobró en la caja por un código que no estaba en el catálogo: solo
+ * informa al admin (el precio del producto lo pone él al aprobar).
+ * @param {{ precioCentavos: number, departamento: string, claseFiscal: string, caja?: string }} venta
+ */
+export function armarVendidoHoy({ precioCentavos, departamento, claseFiscal, caja = '' }) {
+  if (!Number.isSafeInteger(precioCentavos) || precioCentavos <= 0) throw new Error('vendidoHoy: precio en centavos mayor que cero');
+  return {
+    precioCentavos,
+    departamento: String(departamento ?? '').trim().slice(0, 60),
+    claseFiscal,
+    caja: String(caja ?? '').trim().slice(0, 60),
+  };
+}
+
+/**
+ * Pide el alta de un producto nuevo, sin precio. Desde la caja va con
+ * `vendidoHoy` (ver armarVendidoHoy): así la pide cualquier persona del personal.
+ */
+export function pedirAlta(datos, personal, motivo = '', vendidoHoy = null) {
   const referencia = doc(coleccion());
   const producto = armarPropuesta(datos);
   const solicitud = base(personal, {
     tipo: 'alta', producto, productoId: null, productoNombre: nombreDeProducto(producto), motivo: String(motivo).trim().slice(0, 300),
+    ...(vendidoHoy ? { vendidoHoy: armarVendidoHoy(vendidoHoy) } : {}),
   });
   return { id: referencia.id, solicitud, promesa: setDoc(referencia, solicitud) };
 }
@@ -81,20 +100,44 @@ const resolucion = (personal, estado, extra = {}) => ({
   estado, resueltaPor: personal.usuario, resueltaEn: serverTimestamp(), nota: null, ...extra,
 });
 
+/** Altas del mismo código que se aprueban en el lote que crea el producto (ver aprobarAlta). */
+export const MISMAS_EN_EL_LOTE = 7;
+
 /**
  * Aprueba un alta: crea el producto con lo propuesto más el precio y la clase
  * fiscal que pone el admin (`datos` puede corregir cualquier campo) y marca la
  * solicitud aprobada, en un lote.
+ * @param {object[]} mismas otras altas pendientes con el mismo código (ver altasMismoCodigo)
  * @returns {{ productoId: string, producto: object, promesa: Promise<void> }}
  */
-export function aprobarAlta(solicitud, datos, personal) {
+export function aprobarAlta(solicitud, datos, personal, mismas = []) {
   const marca = ahora();
   const referencia = doc(collection(db, 'products'));
   const producto = { ...armarProducto({ ...solicitud.producto, ...datos }, personal.usuario), creadoEn: marca, actualizadoEn: marca };
+  const aprobada = () => resolucion(personal, 'aprobada', { productoId: referencia.id });
   const lote = writeBatch(db);
   lote.set(referencia, producto);
-  lote.update(doc(coleccion(), solicitud.id), resolucion(personal, 'aprobada', { productoId: referencia.id }));
-  return { productoId: referencia.id, producto, promesa: lote.commit() };
+  lote.update(doc(coleccion(), solicitud.id), aprobada());
+  // Las otras altas pendientes del mismo código (de otras cajas o de otro día) quedan
+  // aprobadas y enlazadas con este producto: el código entra una sola vez. Un lote
+  // admite 20 consultas de las reglas (crear el producto usa 3 y cada solicitud 2):
+  // las primeras van en el mismo lote; las demás, justo después, cada una aparte.
+  for (const otra of mismas.slice(0, MISMAS_EN_EL_LOTE)) lote.update(doc(coleccion(), otra.id), aprobada());
+  const promesa = lote.commit();
+  for (const otra of mismas.slice(MISMAS_EN_EL_LOTE)) {
+    updateDoc(doc(coleccion(), otra.id), aprobada()).catch((error) => console.warn('No se pudo cerrar una solicitud del mismo código', otra.id, error));
+  }
+  return { productoId: referencia.id, producto, promesa };
+}
+
+/**
+ * Las otras altas pendientes con el mismo código que `solicitud` (en `lista`):
+ * varias cajas pueden pedir el mismo producto nuevo.
+ */
+export function altasMismoCodigo(solicitud, lista) {
+  const upc = solicitud?.tipo === 'alta' ? solicitud.producto?.upc : null;
+  if (!upc) return [];
+  return lista.filter((s) => s.id !== solicitud.id && s.estado === 'pendiente' && s.tipo === 'alta' && s.producto?.upc === upc);
 }
 
 /** Aprueba una baja: desactiva el producto y marca la solicitud aprobada, en un lote. */

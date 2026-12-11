@@ -10,7 +10,7 @@ Four apps share the site, the data and the service worker:
 
 | app | where | who | what |
 |---|---|---|---|
-| **Back office** | site root (`index.html`, `movimientos.html`, `transacciones.html`, `turnos.html`, `reportes.html`, catalog pages, `solicitudes.html`, `inventario.html`, `gestion/`) | **admins only** | today's sales live, **live register activity**, **transactions with receipts and audit history**, shifts with hours and cash over/short, reports, products and tags, **requests from the Catálogo app**, **inventory: what came in and how much, and how many there are in the store and in the warehouse (bodega)**, employees, registers, stores, POS settings |
+| **Back office** | site root (`index.html`, `movimientos.html`, `transacciones.html`, `turnos.html`, `reportes.html`, catalog pages, `solicitudes.html`, `inventario.html`, `gestion/`) | **admins only** | today's sales live, **live register activity**, **transactions with receipts and audit history**, shifts with hours and cash over/short, reports, products and tags, **requests from the Catálogo app and the registers**, **inventory: what came in and how much, and how many there are in the store and in the warehouse (bodega)**, employees, registers, stores, POS settings |
 | **Caja** (register) | `caja/` | every active staff member | sell: scan, weigh, department keys, discounts and returns with admin approval, cash/debit/credit, receipts; each cashier opens and closes **their own shift with only their 6-digit PIN**, and the close prints their Z report with what they sold and their hours. **Customer display** on a second screen or a tablet: `caja/cliente.html` |
 | **Catálogo** | `catalogo/` | staff an admin allowed (**Empleados → Puede usar la app Catálogo**) | search and scan products, edit their data (**never the price, unit or tax class**), print shelf tags, **receive deliveries** (what came in, how many), and **request** new products (without price) and removals, which an admin resolves in the back office. No way into the back office |
 | **Consulta de precios** | `caja/consulta.html` | every active staff member | price check on a phone (camera) or a PC (USB scanner) |
@@ -26,7 +26,7 @@ Four apps share the site, the data and the service worker:
 | `turnos.html`, `js/bo-turnos.js` | open shifts now and shifts of a period: hours, sales, expected/counted cash, over/short; shift detail with its Z (or X) report, verification against the sales, admin close |
 | `reportes.html`, `js/bo-reportes.js` | reports of a period from the shift summaries: totals, tax, by day, payment methods, by person (hours), by register, top products, department sales, control counters; print and CSV |
 | `gestion/cajas.html`, `gestion/configuracion.html`, `gestion/tiendas.html`, `gestion/empleados.html`, `gestion/datos.html` | registers, POS settings, stores (receipt header), employees (email, PIN, Catálogo permission), CSV import/export |
-| `solicitudes.html`, `js/gestion-solicitudes.js`, `js/solicitudes.js` | requests from the Catálogo app: add a product (the admin sets price and tax class) or remove one; badge with the pending count in the sidebar |
+| `solicitudes.html`, `js/gestion-solicitudes.js`, `js/solicitudes.js` | requests from the Catálogo app and the registers: add a product (the admin sets price and tax class) or remove one; requests for the same barcode are resolved together; badge with the pending count in the sidebar |
 | `catalogo/`, `js/catalogo-solicitudes.js`, `herramientas/paginas-catalogo.mjs` | the staff Catálogo app: `entrar.html` (email + PIN), products, receive deliveries, quick capture, tags, my requests. Its products, inventory, capture and tags pages are generated from the back office ones (`node herramientas/paginas-catalogo.mjs`; a unit test checks they are up to date); the shared screens switch to staff mode by app and role |
 | `js/nip.js`, `js/clave-caja.js` | PIN-only sign-in at the register: HMAC of the PIN with the register key (`secretos/caja`) |
 | `productos.html`, `captura.html`, `imprimir.html`, `prueba-etiquetas.html` | catalog: products, scan-and-add, shelf tags, tag test page |
@@ -134,7 +134,8 @@ written together with their `priceHistory` entry. Staff with the Catálogo
 permission may edit everything else (names, codes, size, stores, supplier) and
 mark tags as printed; a new product or a removal is a **request**
 (`solicitudes/`) that an admin resolves in the same batch that writes the
-product. The one exception is **products packed in the store** (Empacados en
+product. Any cashier may also request a new product from the register (see
+*New product* under the register), with what was charged only as a reference. The one exception is **products packed in the store** (Empacados en
 tienda): staff with the Catálogo permission create them with their price and
 tax class, and may later change their price (with its `priceHistory` entry) or
 tax class, because they are the ones packing them. A product only counts as
@@ -304,7 +305,8 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
 2. **Sell**: scan; or type a PLU (4–5 digits; weighed items wait for the scale); or
    type letters to search by name; `3×` (or `3*`) then scan adds three; type a
    price and touch a department key for items without a code (`499` = $4.99).
-   An unknown barcode offers to sell it by department. Lines can be changed:
+   An unknown barcode asks what it is and sells it (see *New product*
+   below). Lines can be changed:
    quantity, weight, price, discount, void. **Cobrar** (F10): cash with quick
    bills and the change in big digits (cash totals round to 5 ¢, Canada has no
    pennies), debit, credit or other, split payments. The receipt prints by
@@ -352,6 +354,36 @@ and are sent when the connection comes back (the status pill in the top bar
 shows how many are pending), the PIN unlocks against a local hash (never the
 PIN itself), and the shift can be closed. Opening a shift, admin approvals and
 signing in need the internet.
+
+### New product (unknown barcode)
+
+When a barcode that is not in the catalog is scanned in a sale, the register
+asks **Producto nuevo**:
+
+- **Name** (required), **brand**, **size** (e.g. `454g`), the **price sold
+  today** (required; `349` = $3.49) and the **department** (required: it
+  decides the tax). Nothing is chosen in advance.
+- **Agregar producto** sells it right away, as a department line at that
+  price, and sends it to **Solicitudes** for the manager: code, name, brand,
+  size and the register's store, **without a price**. What was charged, the
+  department, its tax class and the register go along only as a reference
+  (`vendidoHoy`): the manager sees "Vendido en caja a $3.49 · Abarrotes (sin
+  impuesto) · Caja 1" and types the real price and tax class. Any cashier can
+  send it, with or without the Catálogo permission.
+- Enter moves to the next field and never adds: if someone scans with the
+  window open, the code lands in a field and nothing is sold or sent.
+  **Cancelar** (or Esc) adds nothing.
+- Each register remembers for 30 days what it sent (in the browser,
+  `aguila.caja.altasPedidas`): scanning the same code again brings everything
+  filled in, with the cursor on the price, and does not send it again. After
+  30 days with the code still unknown, the next sale sends it again.
+- Several registers may send the same code: the manager sees those cards
+  together, and adding one resolves them all (the product is created once).
+- Price-embedded scale labels (UPC starting with 2) and returns keep the
+  plain flow: sold by department, nothing sent.
+- Without internet the request waits on the computer and goes out when the
+  connection comes back. If the server rejects it, the register says so; the
+  sale is not affected.
 
 ### The scale
 
@@ -525,10 +557,15 @@ back office catalog, in staff mode:
 
 In the back office, **Solicitudes** (with a badge in the sidebar) lists the
 pending requests: for a new product the admin types the price (and price per
-kg for weighed items), picks the tax class and **Agregar al catálogo**; for a
+lb for weighed items), picks the tax class and **Agregar al catálogo**; for a
 removal, **Quitar del catálogo** (the product becomes inactive: it disappears
 from the register, the price check, searches and tags; it can be reactivated in
-Productos) or **Rechazar** with a note.
+Productos) or **Rechazar** with a note. A request from a register also shows
+**Vendido en caja a** (what was charged, the department and the register),
+only as a reference: the price and tax class start empty. Requests for the
+same barcode are listed together, and adding one resolves them all, linked to
+the one new product. Right before adding, the barcode is checked again: if it
+entered the catalog in the meantime, nothing is created and the card says so.
 
 ## Languages (Español / English)
 

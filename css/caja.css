@@ -1461,6 +1461,95 @@ dialog.dlg--pantalla {
   font-weight: 600;
 }
 
+/* «Producto nuevo»: un código que no está en el catálogo (qué es y a cuánto se vende hoy). */
+.nuevo-producto {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.campo-nuevo {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.campo-nuevo--ancho {
+  grid-column: 1 / -1;
+}
+
+.dlg--nuevo .campo-nuevo input {
+  min-height: 46px;
+  padding: 8px 12px;
+  font-size: 18px;
+}
+
+.campo-nuevo__vista {
+  min-height: 1.2em;
+  color: var(--pos-suave);
+  font: 600 15px var(--pos-fuente);
+}
+
+.nuevo-deptos {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.nuevo-deptos legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #3c4652;
+}
+
+.nuevo-depto {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 2px solid var(--pos-linea);
+  border-radius: var(--pos-radio-chico);
+  background: #fff;
+  font: 700 15px/1.15 var(--pos-fuente) !important;
+  color: var(--pos-texto) !important;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* El radio queda para el teclado y los lectores de pantalla; se ve la tarjeta. */
+.nuevo-depto input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.nuevo-depto small {
+  color: var(--pos-suave);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nuevo-depto:has(input:checked) {
+  border-color: var(--pos-marca);
+  background: var(--pos-marca-claro);
+  color: var(--pos-marca-osc) !important;
+}
+
+.nuevo-depto:has(input:focus-visible) {
+  box-shadow: 0 0 0 4px rgba(232, 121, 29, 0.25);
+}
+
 .menu-funciones {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

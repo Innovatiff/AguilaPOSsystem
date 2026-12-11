@@ -85,24 +85,32 @@ NIP or sets up a register) and never changes. Each register computer stores it
 when an admin sets it up.
 
 ### `solicitudes/{id}`
-Requests from the Catálogo app to the admins.
+Requests to the admins, from the Catálogo app and from the register (a barcode
+that is not in the catalog, see the README's *New product*).
 
 | field | type | notes |
 |---|---|---|
 | tipo | `"alta"` \| `"baja"` | add a new product, or remove an active one |
 | estado | `"pendiente"` \| `"aprobada"` \| `"rechazada"` | |
 | producto | map \| null | `alta`: the proposal, exactly `upc, plu, nombre, marca, descriptor, presentacion, unidadVenta, tiendas, proveedor` (same formats as `products`), **no price and no tax class**; `baja`: null |
-| productoId | string \| null | `baja`: the product; `alta`: set on approval to the product created |
+| productoId | string \| null | `baja`: the product; `alta`: set on approval to the product created (a same-code request: the one created with it) |
 | productoNombre | string 1–120 | for display |
 | motivo | string ≤300 | reason or note from the requester |
 | creadaPor / creadaPorNombre | usuario / string | must be the writer |
 | creadaEn | timestamp | server time |
 | resueltaPor / resueltaEn / nota | usuario / server time / string ≤300 \| null | set once, by an admin |
+| vendidoHoy | map, optional | only on an `alta` from the register: exactly `{ precioCentavos, departamento, claseFiscal, caja }` — what was charged (int 1–9,999,999 ¢), the department's name (1–60), its tax class (`"gravado"` \| `"tasaCero"`) and the register's name (≤60). **Reference only**: the admin sets the product's real price and tax class; it never changes |
 
-Created by admins and staff with `catalogo`; read by them; resolved only by an
-admin, once. Approving an `alta` must create the product in the same batch
-(`existsAfter`); approving a `baja` must leave the product inactive in the same
-batch. Never deleted.
+Created by admins and staff with `catalogo`; an `alta` that carries
+`vendidoHoy` may be created by any active staff member (the cashier at the
+register). Read by admins and staff with `catalogo`; resolved only by an
+admin, once. Approving an `alta` must leave its `productoId` product existing
+after the same batch (`existsAfter`): the product the admin creates with its
+price, or one created just before. The back office approves the other pending
+`alta`s with the same `upc` together with it, linked to the same product
+(up to 7 in the batch that creates the product — the rules read 2 documents
+per request and a batch allows 20 — and the rest right after). Approving a
+`baja` must leave the product inactive in the same batch. Never deleted.
 
 ### `accesos/{codigo}`
 Tiny public lookup written together with `staff/{codigo}`: `{ version: <int> }`,

@@ -1,10 +1,11 @@
 /**
  * Back office · Solicitudes del Catálogo (solo administradores).
- *  - Alta: el admin revisa lo propuesto, pone el precio (y el precio por kilo
+ *  - Alta: el admin revisa lo propuesto, pone el precio (y el precio por libra
  *    si se vende por peso) y la clase fiscal, y el producto entra al catálogo.
  *  - Baja: el admin quita el producto (queda inactivo: deja de salir en la
  *    caja, la consulta, las búsquedas y las etiquetas) o la rechaza.
- * Las pendientes van de la más antigua a la más nueva.
+ * Las pendientes van de la más antigua a la más nueva; las altas del mismo
+ * código (p. ej. de varias cajas) van juntas y se resuelven juntas al agregarlo.
  */
 import { requerirPersonal, mensajeError } from './auth.js';
 import { pintarNavegacion } from './nav.js';
@@ -12,7 +13,7 @@ import { avisar } from './avisos.js';
 import { t } from './idioma.js';
 import { h } from './dom.js';
 import { chip, mostrarMensaje, fechaCorta, hora } from './bo.js';
-import { observarTodas, aprobarAlta, aprobarBaja, rechazar } from './solicitudes.js';
+import { observarTodas, aprobarAlta, aprobarBaja, rechazar, altasMismoCodigo } from './solicitudes.js';
 import { obtenerProducto, buscarPorUPC, observarTiendas, esperarConfirmacion } from './productos.js';
 import { centavosDesdeTexto, formatearPrecio, indicadorFiscal } from './precios.js';
 import { precioPorLibra } from './ticket.js';
@@ -70,6 +71,8 @@ function cabecera(solicitud) {
 function tarjetaAlta(solicitud) {
   const p = solicitud.producto ?? {};
   const porPeso = p.unidadVenta === 'peso';
+  // Pedida desde la caja: lo que se cobró ese día, solo como referencia (el precio y el impuesto los decide el admin).
+  const vendido = solicitud.vendidoHoy ?? null;
   const precio = h('input', { id: `precio-${solicitud.id}`, inputmode: 'decimal', autocomplete: 'off', placeholder: '4.99' });
   const precioLb = h('input', { id: `libra-${solicitud.id}`, inputmode: 'decimal', autocomplete: 'off', placeholder: '2.99' });
   const fiscal = h('fieldset', { class: 'solicitud__fiscal' },
@@ -78,6 +81,8 @@ function tarjetaAlta(solicitud) {
     h('label', {}, h('input', { type: 'radio', name: `fiscal-${solicitud.id}`, value: 'tasaCero' }), ' ' + t('Tasa cero (sin impuesto, etiqueta c)')));
   const aviso = h('p', { class: 'mensaje mensaje--error solicitud__aviso', role: 'alert', hidden: true });
   const duplicado = h('p', { class: 'mensaje mensaje--aviso', hidden: true });
+  // Otras altas pendientes del mismo código: pintar() dice cuántas (cambia sin rehacer la tarjeta).
+  const mismas = h('p', { class: 'mensaje mensaje--info solicitud__mismas', hidden: true });
   const agregar = h('button', { class: 'boton', type: 'button', text: t('Agregar al catálogo') });
   const tarjeta = h('article', { class: 'solicitud', 'data-id': solicitud.id },
     cabecera(solicitud),
@@ -88,8 +93,15 @@ function tarjetaAlta(solicitud) {
       ...dato(t('Tiendas'), nombreTiendas(p.tiendas)),
       ...dato(t('Descriptor'), p.descriptor),
       ...dato(t('Proveedor'), p.proveedor),
-      ...(solicitud.motivo ? dato(t('Nota'), solicitud.motivo) : [])),
+      ...(solicitud.motivo ? dato(t('Nota'), solicitud.motivo) : []),
+      ...(vendido ? dato(t('Vendido en caja a'), t('{precio} · {departamento} ({impuesto}) · {caja}', {
+        precio: formatearPrecio(vendido.precioCentavos),
+        departamento: vendido.departamento,
+        impuesto: vendido.claseFiscal === 'gravado' ? t('con impuesto') : t('sin impuesto'),
+        caja: vendido.caja || '—',
+      })) : [])),
     duplicado,
+    mismas,
     h('div', { class: 'solicitud__precio' },
       h('div', { class: 'campo' }, h('label', { for: precio.id, text: porPeso ? t('Precio en la etiqueta ($) *') : t('Precio ($) *') }), precio),
       porPeso ? h('div', { class: 'campo' }, h('label', { for: precioLb.id, text: t('Precio por libra ($/lb) *') }), precioLb) : null,
@@ -99,21 +111,30 @@ function tarjetaAlta(solicitud) {
       agregar,
       h('button', { class: 'boton boton--secundario', type: 'button', text: t('Rechazar'), onclick: () => pedirRechazo(solicitud, tarjeta) })));
 
+  const marcarDuplicado = (otro) => {
+    duplicado.hidden = false;
+    const valores = { nombre: [otro.marca, otro.nombre, otro.presentacion].filter(Boolean).join(' '), codigo: p.upc };
+    duplicado.textContent = otro.activo
+      ? t('Ya existe «{nombre}» con el código {codigo}. Rechaza esta solicitud o cambia el código del producto existente.', valores)
+      : t('Ya existe «{nombre}» con el código {codigo} (inactivo). Rechaza esta solicitud o cambia el código del producto existente.', valores);
+    agregar.disabled = true;
+  };
   if (p.upc) {
     buscarPorUPC(p.upc).then((encontrados) => {
-      if (encontrados.length === 0) return;
-      const otro = encontrados[0];
-      duplicado.hidden = false;
-      const valores = { nombre: [otro.marca, otro.nombre, otro.presentacion].filter(Boolean).join(' '), codigo: p.upc };
-      duplicado.textContent = otro.activo
-        ? t('Ya existe «{nombre}» con el código {codigo}. Rechaza esta solicitud o cambia el código del producto existente.', valores)
-        : t('Ya existe «{nombre}» con el código {codigo} (inactivo). Rechaza esta solicitud o cambia el código del producto existente.', valores);
-      agregar.disabled = true;
+      if (encontrados.length > 0) marcarDuplicado(encontrados[0]);
     }).catch(() => {});
   }
 
   agregar.addEventListener('click', () => conBloqueo(solicitud, tarjeta, async () => {
     if (!duplicado.hidden) throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
+    // Otra vez justo antes de agregar: el código pudo entrar al catálogo después de pintar la tarjeta.
+    if (p.upc) {
+      const encontrados = await buscarPorUPC(p.upc).catch(() => []);
+      if (encontrados.length > 0) {
+        marcarDuplicado(encontrados[0]);
+        throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
+      }
+    }
     let precioCentavos;
     let precioPorLbCentavos = null;
     try {
@@ -132,14 +153,17 @@ function tarjetaAlta(solicitud) {
     }
     const claseFiscal = tarjeta.querySelector(`input[name="fiscal-${solicitud.id}"]:checked`)?.value;
     if (!claseFiscal) throw Object.assign(new Error(t('Elige la clase fiscal: gravado o tasa cero.')), { campo: fiscal.querySelector('input') });
-    const { producto, promesa } = aprobarAlta(solicitud, { precioCentavos, precioPorLbCentavos, claseFiscal }, personal);
+    const otras = altasMismoCodigo(solicitud, ultima);
+    const { producto, promesa } = aprobarAlta(solicitud, { precioCentavos, precioPorLbCentavos, claseFiscal }, personal, otras);
     promesa.catch(() => {});
     const resultado = await esperarConfirmacion(promesa, 8000);
+    const juntas = otras.length === 0 ? ''
+      : ' ' + (otras.length === 1 ? t('También se resolvió la otra solicitud del mismo código.') : t('También se resolvieron las otras {n} solicitudes del mismo código.', { n: otras.length }));
     avisar(t('«{nombre}» agregado al catálogo a {precio}{pendiente}.', {
       nombre: solicitud.productoNombre,
       precio: `${formatearPrecio(producto.precioCentavos)} ${indicadorFiscal(claseFiscal)}`,
       pendiente: resultado === 'pendiente' ? ' ' + t('(se enviará al recuperar la señal)') : '',
-    }), 'ok');
+    }) + juntas, 'ok');
   }));
   return tarjeta;
 }
@@ -195,15 +219,36 @@ function pedirRechazo(solicitud, tarjeta) {
   });
 }
 
+/**
+ * Pendientes de la más antigua a la más nueva; las altas del mismo código van
+ * juntas, donde la primera de ellas (varias cajas pueden pedir el mismo producto).
+ */
+function ordenarPendientes(pendientes) {
+  const ahora = Date.now(); // la recién escrita aún no tiene la hora del servidor
+  const momento = new Map(pendientes.map((s) => [s.id, s.creadaEn?.toMillis?.() ?? ahora]));
+  const grupo = (s) => (s.tipo === 'alta' && s.producto?.upc ? `upc:${s.producto.upc}` : `id:${s.id}`);
+  const primera = new Map();
+  for (const s of pendientes) primera.set(grupo(s), Math.min(primera.get(grupo(s)) ?? Infinity, momento.get(s.id)));
+  return [...pendientes].sort((a, b) => (primera.get(grupo(a)) - primera.get(grupo(b)))
+    || grupo(a).localeCompare(grupo(b)) || (momento.get(a.id) - momento.get(b.id)));
+}
+
 function pintar(lista) {
   ultima = lista;
-  const pendientes = lista.filter((s) => s.estado === 'pendiente')
-    .sort((a, b) => (a.creadaEn?.toMillis?.() ?? Date.now()) - (b.creadaEn?.toMillis?.() ?? Date.now()));
+  const pendientes = ordenarPendientes(lista.filter((s) => s.estado === 'pendiente'));
   const contenedor = $('lista-pendientes');
   // No se repintan las tarjetas que ya están (el admin puede estar escribiendo un precio).
   const visibles = new Map([...contenedor.children].map((tarjeta) => [tarjeta.dataset.id, tarjeta]));
   const nuevas = pendientes.map((s) => visibles.get(s.id) ?? (s.tipo === 'alta' ? tarjetaAlta(s) : tarjetaBaja(s)));
   contenedor.replaceChildren(...nuevas);
+  pendientes.forEach((s, i) => {
+    const nota = nuevas[i].querySelector('.solicitud__mismas');
+    if (!nota) return;
+    const n = altasMismoCodigo(s, lista).length;
+    nota.hidden = n === 0;
+    nota.textContent = n === 0 ? ''
+      : (n === 1 ? t('Hay otra solicitud de este mismo código: al agregarlo, se resuelven las dos.') : t('Hay {n} solicitudes más de este mismo código: al agregarlo, se resuelven todas.', { n }));
+  });
   $('sin-pendientes').hidden = pendientes.length > 0;
   $('cuenta-pendientes').textContent = pendientes.length === 1 ? t('1 pendiente') : t('{n} pendientes', { n: pendientes.length });
 

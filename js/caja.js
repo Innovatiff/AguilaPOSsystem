@@ -45,6 +45,7 @@ import {
 import { cobrar } from './caja-pago.js';
 import { pedirFondo, contarEfectivo, pedirMovimiento, mostrarCorte } from './caja-turno.js';
 import { normalizarUPC } from './upca.js';
+import { pedirAlta } from './solicitudes.js';
 import { palabras } from './esquema.js';
 import { centavosDesdeTexto } from './precios.js';
 import { esNIP } from './identidad.js';
@@ -1435,20 +1436,221 @@ async function venderDepartamento(depto, { precioCentavos = null, upc = null } =
       nota: depto.claseFiscal === 'gravado' ? tx('Lleva {impuesto}.', { impuesto: estado.config.impuestoNombre }) : tx('Sin impuesto (tasa cero).'),
       aceptar: tx('Agregar'),
     });
-    if (precio === null) return;
+    if (precio === null) return false;
   }
   if (precio > LIMITES_TICKET.precioCentavos) throw fallo(tx('El precio es demasiado alto.'));
   const devolucion = estado.ticket.modo === 'devolucion';
   const limite = estado.config.limiteVentaLibreCentavos;
   if (!devolucion && limite > 0 && precio > limite) {
     const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(precio), nombre: depto.nombre, limite: dinero(limite) }));
-    if (!autorizado) return;
+    if (!autorizado) return false;
   }
   const cantidad = tomarMultiplicador() ?? 1;
   agregarLinea(lineaDeDepartamento(depto, precio, { cantidad: (devolucion ? -1 : 1) * cantidad, upc }));
+  return true;
 }
 
+// ===================================================================== código que no está en el catálogo
+
+const CLAVE_ALTAS_PEDIDAS = 'aguila.caja.altasPedidas';
+/** Lo que esta caja mandó a Solicitudes se recuerda estos días: no se manda otra vez y se ofrece ya escrito. */
+const DIAS_ALTA_PEDIDA = 30;
+
+/** Altas que esta caja mandó a Solicitudes: { [código]: { dia, nombre, marca, presentacion, departamento, precioCentavos } }. */
+function leerAltasPedidas() {
+  try {
+    const guardadas = JSON.parse(localStorage.getItem(CLAVE_ALTAS_PEDIDAS) ?? '{}');
+    return guardadas && typeof guardadas === 'object' ? guardadas : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Primer día (AAAA-MM-DD) que todavía cuenta: en ese formato las fechas se comparan como texto. */
+function desdeAltasPedidas() {
+  const fecha = new Date();
+  fecha.setDate(fecha.getDate() - (DIAS_ALTA_PEDIDA - 1));
+  return claveDia(fecha);
+}
+
+/** Del período y bien formada (lo guardado en el navegador se revisa antes de ofrecerlo). */
+const vigenteAltaPedida = (a, desde) => typeof a?.dia === 'string' && a.dia >= desde
+  && typeof a.nombre === 'string' && Number.isSafeInteger(a.precioCentavos) && a.precioCentavos > 0;
+
+/** Lo que esta caja ya mandó de ese código en los últimos 30 días (para no mandarlo otra vez), o null. */
+function altaPedida(upc) {
+  const pedida = leerAltasPedidas()[upc];
+  return vigenteAltaPedida(pedida, desdeAltasPedidas()) ? pedida : null;
+}
+
+/** @param {string} dia el día en que se mandó (al corregir lo escrito, se conserva) */
+function recordarAltaPedida(upc, datos, dia = claveDia()) {
+  const desde = desdeAltasPedidas();
+  // Pasados 30 días, si sigue sin alta (o se rechazó), se vuelve a mandar con lo cobrado ese día.
+  const altas = Object.fromEntries(Object.entries(leerAltasPedidas()).filter(([, a]) => vigenteAltaPedida(a, desde)));
+  altas[upc] = {
+    dia, nombre: datos.nombre, marca: datos.marca, presentacion: datos.presentacion,
+    departamento: datos.depto.id, precioCentavos: datos.precioCentavos,
+  };
+  try {
+    localStorage.setItem(CLAVE_ALTAS_PEDIDAS, JSON.stringify(altas));
+  } catch {
+    // sin almacenamiento: a lo sumo se manda otra vez
+  }
+}
+
+function olvidarAltaPedida(upc) {
+  const altas = leerAltasPedidas();
+  delete altas[upc];
+  try {
+    localStorage.setItem(CLAVE_ALTAS_PEDIDAS, JSON.stringify(altas));
+  } catch {
+    // sin almacenamiento
+  }
+}
+
+/** 349 → "3.49" (para volver a mostrar un precio en el campo). */
+const textoPrecio = (centavos) => `${Math.trunc(centavos / 100)}.${String(centavos % 100).padStart(2, '0')}`;
+
+/**
+ * Un código que no está en el catálogo: qué es (nombre, marca, cantidad), a
+ * cuánto se vende hoy y su departamento (decide el impuesto). Devuelve
+ * { nombre, marca, presentacion, precioCentavos, depto } o null si se cancela.
+ * Enter pasa al campo siguiente y nunca agrega: si alguien escanea con la
+ * ventana abierta, el código queda a la vista en un campo y no se manda nada.
+ * @param {string} upc
+ * @param {object|null} previo lo que esta caja ya mandó de ese código (en los últimos 30 días)
+ */
+function pedirProductoNuevo(upc, previo = null) {
+  const campo = (id, etiqueta, { maximo, ejemplo = null, valor = '', clase = '', decimal = false }) => {
+    const input = h('input', { id, autocomplete: 'off', spellcheck: 'false', maxlength: maximo, placeholder: ejemplo, value: valor, inputmode: decimal ? 'decimal' : null });
+    return { input, nodo: h('div', { class: `campo-nuevo ${clase}`.trim() }, h('label', { for: id, text: etiqueta }), input) };
+  };
+  const comoTexto = (x) => (typeof x === 'string' ? x : '');
+  const nombre = campo('nuevo-nombre', tx('Nombre del producto *'), { maximo: 80, ejemplo: tx('ej. Harina de maíz'), valor: comoTexto(previo?.nombre), clase: 'campo-nuevo--ancho' });
+  const marca = campo('nuevo-marca', tx('Marca'), { maximo: 60, ejemplo: tx('ej. Maseca'), valor: comoTexto(previo?.marca) });
+  const cantidad = campo('nuevo-cantidad', tx('Cantidad'), { maximo: 30, ejemplo: tx('ej. 454g'), valor: comoTexto(previo?.presentacion) });
+  const precio = campo('nuevo-precio', tx('Precio vendido hoy *'), { maximo: 9, ejemplo: '3.49', valor: previo ? textoPrecio(previo.precioCentavos) : '', decimal: true });
+  const vistaPrecio = h('small', { class: 'campo-nuevo__vista', id: 'nuevo-precio-vista', 'aria-live': 'polite' });
+  precio.nodo.append(vistaPrecio);
+  const departamentos = estado.config.departamentos;
+  const grupo = h('fieldset', { class: 'nuevo-deptos' },
+    h('legend', { text: tx('Departamento * (decide el impuesto)') }),
+    departamentos.map((d) => h('label', { class: 'nuevo-depto' },
+      h('input', { type: 'radio', name: 'nuevo-depto', value: d.id, checked: previo?.departamento === d.id }),
+      h('span', { text: nombreDepartamento(d) }),
+      h('small', { text: d.claseFiscal === 'gravado' ? `+${estado.config.impuestoNombre}` : tx('Sin impuesto') }))));
+  const aviso = previo
+    ? tx('Ya se mandó a Solicitudes desde esta caja. Revisa el precio y agrégalo.')
+    : tx('Escribe qué es: se vende ahora y va a Solicitudes para que el gerente le ponga su precio.');
+  const actualizarVista = () => {
+    const centavos = precioDeTexto(precio.input.value);
+    vistaPrecio.textContent = precio.input.value.trim() === '' ? '' : (centavos !== null && centavos > 0 ? dinero(centavos) : tx('Precio no válido'));
+  };
+  precio.input.addEventListener('input', actualizarVista);
+  actualizarVista();
+  const orden = [nombre.input, marca.input, cantidad.input, precio.input];
+  const fallar = (texto, nodo) => {
+    nodo?.focus();
+    throw new Error(texto);
+  };
+  return abrirDialogo({
+    titulo: tx('Producto nuevo'),
+    clase: 'dlg--ancho dlg--nuevo',
+    cuerpo: [
+      h('p', { class: 'dlg__texto' }, tx('El código {codigo} no está en el catálogo.', { codigo: upc }), ' ', aviso),
+      h('div', { class: 'nuevo-producto' }, nombre.nodo, marca.nodo, cantidad.nodo, precio.nodo, grupo),
+    ],
+    botones: [
+      { texto: tx('Cancelar'), valor: null, cerrar: true },
+      { texto: tx('Agregar producto'), valor: 'agregar', principal: true },
+    ],
+    alAbrir: (ctx) => {
+      ctx.dialogo.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
+        e.preventDefault();
+        const i = orden.indexOf(e.target);
+        if (i >= 0 && i < orden.length - 1) orden[i + 1].focus();
+        else if (i === orden.length - 1) (grupo.querySelector('input:checked') ?? grupo.querySelector('input'))?.focus();
+      });
+      const primero = previo ? precio.input : nombre.input;
+      primero.focus();
+      primero.select();
+    },
+    alPulsar: (_valor, ctx) => {
+      const texto = nombre.input.value.trim();
+      if (texto === '') fallar(tx('Escribe el nombre del producto.'), nombre.input);
+      const centavos = precioDeTexto(precio.input.value);
+      if (centavos === null || centavos <= 0) fallar(tx('Escribe el precio con números (349 = $3.49).'), precio.input);
+      if (centavos > LIMITES_TICKET.precioCentavos) fallar(tx('El precio es demasiado alto.'), precio.input);
+      const depto = departamentos.find((d) => d.id === grupo.querySelector('input:checked')?.value);
+      if (!depto) fallar(tx('Elige el departamento: decide el impuesto.'), grupo.querySelector('input'));
+      ctx.cerrar({
+        nombre: texto,
+        marca: marca.input.value.trim(),
+        presentacion: cantidad.input.value.trim(),
+        precioCentavos: centavos,
+        depto,
+      });
+    },
+  }).then((r) => (r && typeof r === 'object' ? r : null));
+}
+
+/** Manda el alta a Solicitudes, sin precio; lo cobrado hoy solo informa al gerente. */
+function enviarAlta(upc, datos) {
+  let envio;
+  try {
+    envio = pedirAlta({
+      upc,
+      nombre: datos.nombre,
+      marca: datos.marca,
+      presentacion: datos.presentacion,
+      unidadVenta: 'pieza',
+      tiendas: estado.turno?.tienda ? [estado.turno.tienda] : [],
+    }, estado.personal, '', {
+      precioCentavos: datos.precioCentavos,
+      departamento: datos.depto.nombre,
+      claseFiscal: datos.depto.claseFiscal,
+      caja: estado.turno?.cajaNombre ?? estado.asignacion?.nombre ?? '',
+    });
+  } catch (error) {
+    console.error('No se pudo armar la solicitud de alta', error);
+    avisar(tx('No se pudo mandar «{nombre}» a Solicitudes: {error}', { nombre: datos.nombre, error: mensajeError(error) }), 'error');
+    return;
+  }
+  recordarAltaPedida(upc, datos);
+  avisar(tx('«{nombre}» se mandó a Solicitudes: el gerente le pondrá su precio.', { nombre: datos.nombre }), 'ok');
+  // Sin señal queda en cola y sale sola; si el servidor la rechaza, se avisa y se puede volver a mandar.
+  envio.promesa.catch((error) => {
+    console.warn('No se pudo mandar la solicitud de alta', error);
+    olvidarAltaPedida(upc);
+    avisar(tx('No se pudo mandar «{nombre}» a Solicitudes: {error}', { nombre: datos.nombre, error: mensajeError(error) }), 'error');
+  });
+}
+
+/**
+ * Código que no está en el catálogo. En una venta: «Producto nuevo» (qué es y
+ * a cuánto se vende hoy); se vende por su departamento y va a Solicitudes.
+ * Las etiquetas de báscula (con el precio dentro) y las devoluciones siguen
+ * como antes: solo el departamento.
+ */
 async function venderSinCatalogo(upc, precioCentavos = null) {
+  if (precioCentavos !== null || estado.ticket.modo === 'devolucion') return venderPorDepartamentoSinCatalogo(upc, precioCentavos);
+  sonar('error');
+  const previo = altaPedida(upc);
+  const datos = await pedirProductoNuevo(upc, previo);
+  if (!datos) {
+    tomarMultiplicador();
+    return;
+  }
+  const vendido = await venderDepartamento(datos.depto, { precioCentavos: datos.precioCentavos, upc });
+  if (!vendido) return;
+  // Ya mandada: no se manda otra vez; se guarda lo último escrito para la próxima.
+  if (previo) recordarAltaPedida(upc, datos, previo.dia);
+  else enviarAlta(upc, datos);
+}
+
+async function venderPorDepartamentoSinCatalogo(upc, precioCentavos = null) {
   sonar('error');
   const opciones = estado.config.departamentos.map((d) => ({
     texto: nombreDepartamento(d),

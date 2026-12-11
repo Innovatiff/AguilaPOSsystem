@@ -313,6 +313,59 @@ describe('reglas · app Catálogo y acceso con correo + NIP', () => {
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { estado: 'aprobada' })));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { creadaEn: AHORA })));
     });
+    it('desde la caja, cualquier persona del personal pide un alta con lo que se cobró hoy', async () => {
+      const vendido = (extra = {}) => ({ vendidoHoy: { precioCentavos: 349, departamento: 'Abarrotes', claseFiscal: 'tasaCero', caja: 'Caja 1', ...extra } });
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'solicitudes/c1'), solicitudAlta(LUIS, vendido())), 'sin permiso de catálogo, desde la caja');
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'solicitudes/c2'), solicitudAlta(MARIA, vendido({ caja: '' }))));
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c3'), solicitudAlta(MARIA, vendido())), 'a nombre de otra persona');
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c3'), solicitudBaja(LUIS, vendido())), 'una baja no viene de la caja');
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c3'), solicitudAlta(LUIS, { ...vendido(), producto: { ...propuesta(), precioCentavos: 349 } })), 'el producto sigue sin precio');
+      for (const [mal, porque] of [
+        [{ precioCentavos: 3.49 }, 'precio con decimales'], [{ precioCentavos: 0 }, 'precio cero'], [{ precioCentavos: -349 }, 'precio negativo'],
+        [{ precioCentavos: '349' }, 'precio como texto'], [{ precioCentavos: 10000000 }, 'precio de más'], [{ departamento: '' }, 'sin departamento'],
+        [{ claseFiscal: 'exento' }, 'clase fiscal inventada'], [{ caja: 'x'.repeat(61) }, 'caja demasiado larga'], [{ extra: 1 }, 'un campo de más'],
+      ]) {
+        await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c4'), solicitudAlta(LUIS, vendido(mal))), porque);
+      }
+      const { caja: _caja, ...sinCaja } = vendido().vendidoHoy;
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c4'), solicitudAlta(LUIS, { vendidoHoy: sinCaja })), 'falta un campo');
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c4'), solicitudAlta(LUIS, { vendidoHoy: 349 })), 'no es un mapa');
+      await assertFails(setDoc(doc(anonimo(), 'solicitudes/c4'), solicitudAlta(LUIS, vendido())), 'sin sesión');
+      await sembrar({ 'staff/100124': ficha({ usuario: '100124', nombre: 'Luis', rol: 'empleado', correo: 'luis@aguila.test' }, { activo: false }) });
+      await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/c4'), solicitudAlta(LUIS, vendido())), 'personal dado de baja');
+    });
+    it('el admin aprueba un alta de la caja con su precio; lo cobrado hoy no se toca', async () => {
+      await sembrar({ 'solicitudes/c1': { ...solicitudAlta(LUIS, { vendidoHoy: { precioCentavos: 349, departamento: 'Abarrotes', claseFiscal: 'tasaCero', caja: 'Caja 1' } }), creadaEn: AHORA } });
+      const db = contexto(JEFA);
+      const marca = Timestamp.fromMillis(Date.now());
+      await assertFails(updateDoc(doc(db, 'solicitudes/c1'), resolucion(JEFA, 'rechazada', { 'vendidoHoy.precioCentavos': 1 })), 'no se reescribe lo cobrado');
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'products/nuevo'), {
+        ...armarProducto({ ...propuesta(), precioCentavos: 399, claseFiscal: 'tasaCero' }, '100150'), creadoEn: marca, actualizadoEn: marca,
+      });
+      lote.update(doc(db, 'solicitudes/c1'), resolucion(JEFA, 'aprobada', { productoId: 'nuevo' }));
+      await assertSucceeds(lote.commit());
+    });
+    it('al agregar un código, las otras altas del mismo código se aprueban enlazadas con ese producto', async () => {
+      const desdeCaja = (caja) => ({ ...solicitudAlta(LUIS, { vendidoHoy: { precioCentavos: 349, departamento: 'Abarrotes', claseFiscal: 'tasaCero', caja } }), creadaEn: AHORA });
+      const pendientes = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`solicitudes/m${i}`, i === 0 ? { ...solicitudAlta(MARIA), creadaEn: AHORA } : desdeCaja(`Caja ${i}`)]));
+      await sembrar(pendientes);
+      const db = contexto(JEFA);
+      const marca = Timestamp.fromMillis(Date.now());
+      // Como js/solicitudes.js aprobarAlta: el producto, la elegida y 7 más en un lote…
+      const lote = writeBatch(db);
+      lote.set(doc(db, 'products/nuevo'), {
+        ...armarProducto({ ...propuesta(), precioCentavos: 399, claseFiscal: 'tasaCero' }, '100150'), creadoEn: marca, actualizadoEn: marca,
+      });
+      for (let i = 0; i <= 7; i += 1) lote.update(doc(db, `solicitudes/m${i}`), resolucion(JEFA, 'aprobada', { productoId: 'nuevo' }));
+      await assertSucceeds(lote.commit());
+      // …y las demás después, cada una aparte (el producto ya existe)
+      await assertFails(updateDoc(doc(contexto(MARIA), 'solicitudes/m8'), resolucion(MARIA, 'aprobada', { productoId: 'nuevo' })), 'solo un admin');
+      await assertFails(updateDoc(doc(db, 'solicitudes/m8'), resolucion(JEFA, 'aprobada', { productoId: 'otro' })), 'enlazada con un producto que no existe');
+      await assertSucceeds(updateDoc(doc(db, 'solicitudes/m8'), resolucion(JEFA, 'aprobada', { productoId: 'nuevo' })));
+      await assertSucceeds(updateDoc(doc(db, 'solicitudes/m9'), resolucion(JEFA, 'aprobada', { productoId: 'nuevo' })));
+      await assertFails(updateDoc(doc(db, 'solicitudes/m3'), resolucion(JEFA, 'aprobada', { productoId: 'nuevo' })), 'ya resuelta');
+    });
     it('pide la baja de un producto activo; de uno inactivo, no', async () => {
       await assertSucceeds(setDoc(doc(contexto(MARIA), 'solicitudes/s1'), solicitudBaja(MARIA)));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudBaja(MARIA, { productoId: 'p2' })));

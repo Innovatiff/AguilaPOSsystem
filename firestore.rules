@@ -504,10 +504,30 @@ service cloud.firestore {
     //    solicitud en el mismo lote (productoId = el producto creado).
     //  - baja: quitar un producto activo del catálogo. El admin lo desactiva
     //    y aprueba en el mismo lote, o rechaza.
+    //  - alta desde la caja: un código que no estaba en el catálogo y se vendió
+    //    por departamento. La pide cualquier persona del personal (quien
+    //    atiende la caja) y lleva vendidoHoy: lo que se cobró, solo para que
+    //    el admin lo sepa; el precio del producto lo pone él al aprobar.
     // Nadie las borra; solo un admin las resuelve, una vez.
     function camposSolicitud() {
       return ['tipo', 'estado', 'producto', 'productoId', 'productoNombre', 'motivo',
               'creadaPor', 'creadaPorNombre', 'creadaEn', 'resueltaPor', 'resueltaEn', 'nota'];
+    }
+    // vendidoHoy llegó después (solo en las altas desde la caja): los demás
+    // campos, exactamente.
+    function camposSolicitudValidos(d) {
+      let claves = d.keys().removeAll(['vendidoHoy']);
+      let lista = camposSolicitud();
+      return claves.hasOnly(lista) && claves.size() == lista.size();
+    }
+    function vendidoHoyValido(v) {
+      let x = v;
+      return x is map
+        && exactamente(x, ['precioCentavos', 'departamento', 'claseFiscal', 'caja'])
+        && x.precioCentavos is int && x.precioCentavos > 0 && x.precioCentavos <= 9999999
+        && esTextoNoVacio(x.departamento, 60)
+        && x.claseFiscal in ['gravado', 'tasaCero']
+        && esTexto(x.caja, 60);
     }
     function camposPropuesta() {
       return ['upc', 'plu', 'nombre', 'marca', 'descriptor', 'presentacion', 'unidadVenta', 'tiendas', 'proveedor'];
@@ -535,8 +555,13 @@ service cloud.firestore {
       let d = datos;
       let email = emailActual();
       let yo = usuarioActual();
-      return puedeCatalogo(fichaDe(yo), email)
-        && exactamente(d, camposSolicitud())
+      let ficha = fichaDe(yo);
+      return camposSolicitudValidos(d)
+        // Desde la caja (con lo cobrado hoy): un alta, de cualquier persona
+        // del personal vigente. Lo demás, solo quien tiene permiso de catálogo.
+        && ('vendidoHoy' in d
+              ? (vigente(ficha, email) && d.tipo == 'alta' && vendidoHoyValido(d.vendidoHoy))
+              : puedeCatalogo(ficha, email))
         && d.estado == 'pendiente'
         && d.creadaPor == yo
         && esTextoNoVacio(d.creadaPorNombre, 80)

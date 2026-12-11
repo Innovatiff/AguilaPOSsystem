@@ -338,7 +338,7 @@ export const CATALOGO = Object.freeze({
 
   // ----- solicitudes.html (bandeja de solicitudes del admin)
   'Solicitudes del Catálogo': 'Catalog Requests',
-  'Lo que pide el personal desde la app Catálogo: productos nuevos (sin precio) y productos que ya no se venden.': 'What staff request from the Catalog app: new products (without a price) and products that are no longer sold.',
+  'Lo que pide el personal desde la app Catálogo y desde la caja: productos nuevos (sin precio) y productos que ya no se venden.': 'What staff request from the Catalog app and the register: new products (without a price) and products that are no longer sold.',
   Pendientes: 'Pending',
   'No hay solicitudes pendientes.': 'No pending requests.',
   Resueltas: 'Resolved',
@@ -358,6 +358,9 @@ export const CATALOGO = Object.freeze({
   'Gravado (+HST, etiqueta +Tx)': 'Taxable (+HST, label mark +Tx)',
   'Tasa cero (sin impuesto, etiqueta c)': 'Zero-rated (no tax, label mark c)',
   'Agregar al catálogo': 'Add to catalog',
+  'Vendido en caja a': 'Sold at the register for',
+  '{precio} · {departamento} ({impuesto}) · {caja}': '{precio} · {departamento} ({impuesto}) · {caja}',
+  'con impuesto': 'with tax',
   'Sin código': 'No code',
   'Se vende': 'Sold by',
   Descriptor: 'Descriptor', // igual en inglés
@@ -370,6 +373,10 @@ export const CATALOGO = Object.freeze({
   'El precio por libra debe ser mayor que cero.': 'The price per lb must be greater than zero.',
   'Elige la clase fiscal: gravado o tasa cero.': 'Choose the tax class: taxable or zero-rated.',
   '«{nombre}» agregado al catálogo a {precio}{pendiente}.': '“{nombre}” added to the catalog at {precio}{pendiente}.',
+  'Hay otra solicitud de este mismo código: al agregarlo, se resuelven las dos.': 'There is another request for this same code: adding it resolves both.',
+  'Hay {n} solicitudes más de este mismo código: al agregarlo, se resuelven todas.': 'There are {n} more requests for this same code: adding it resolves all of them.',
+  'También se resolvió la otra solicitud del mismo código.': 'The other request for the same code was resolved too.',
+  'También se resolvieron las otras {n} solicitudes del mismo código.': 'The other {n} requests for the same code were resolved too.',
   Motivo: 'Reason',
   'Sin motivo': 'No reason given',
   'Quitar del catálogo': 'Remove from catalog',

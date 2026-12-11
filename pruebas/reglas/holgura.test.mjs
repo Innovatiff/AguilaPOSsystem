@@ -159,6 +159,18 @@ const ESCENARIOS = [
     }),
   },
   {
+    nombre: 'alta desde la caja con lo cobrado hoy (sin permiso de catálogo)',
+    ancla: ANCLA.solicitud,
+    datos: { 'staff/100124': ficha('100124', 'Luis', 'empleado') },
+    quien: correoDeAcceso('100124'),
+    accion: (db) => setDoc(doc(db, 'solicitudes/s1'), {
+      tipo: 'alta', estado: 'pendiente', productoId: null, productoNombre: 'Maseca Harina de maiz 1.8kg', motivo: '',
+      producto: { upc: '074734040014', plu: null, nombre: 'Harina de maiz', marca: 'Maseca', descriptor: null, presentacion: '1.8kg', unidadVenta: 'pieza', tiendas: ['talbot'], proveedor: null },
+      vendidoHoy: { precioCentavos: 549, departamento: 'Abarrotes', claseFiscal: 'tasaCero', caja: 'Caja 1' },
+      creadaPor: '100124', creadaPorNombre: 'Luis', creadaEn: serverTimestamp(), resueltaPor: null, resueltaEn: null, nota: null,
+    }),
+  },
+  {
     nombre: 'aprobar un alta: producto con precio y solicitud en un lote',
     ancla: ANCLA.resolver,
     datos: {
