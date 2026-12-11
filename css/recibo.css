@@ -128,6 +128,41 @@
   border-top-width: 0.8mm;
 }
 
+/* Corte Z: conteo del efectivo por billetes y monedas
+   (billete o moneda · cantidad · importe). En negrita, lo que sí se contó. */
+.recibo__conteo {
+  width: 100%;
+  border-collapse: collapse;
+  font: inherit;
+}
+
+.recibo__conteo th,
+.recibo__conteo td {
+  padding: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.recibo__conteo th {
+  font-size: calc(var(--recibo-letra) * 0.92);
+  font-weight: 400;
+}
+
+.recibo__conteo th:first-child,
+.recibo__conteo td:first-child {
+  width: 100%;
+  text-align: left;
+}
+
+.recibo__conteo th + th,
+.recibo__conteo td + td {
+  padding-left: 3mm;
+}
+
+.recibo__conteo-contada {
+  font-weight: 700;
+}
+
 .recibo__leyenda,
 .recibo__nota {
   font-size: calc(var(--recibo-letra) * 0.9);

@@ -76,6 +76,29 @@ export function totalConteo(conteo) {
   return total;
 }
 
+/**
+ * Conteo del efectivo para el corte Z: todas las denominaciones, de la mayor
+ * a la menor, con cuántas se contaron (0 si ninguna) y su importe.
+ * null si no hay conteo por billetes y monedas (se escribió solo el total, o
+ * el turno sigue abierto) o si el guardado no es válido: así el recibo nunca
+ * imprime un desglose que no cuadre.
+ * @returns {{ filas: { denominacion: number, cantidad: number, importeCentavos: number }[], totalCentavos: number }|null}
+ */
+export function filasConteo(conteo) {
+  if (conteo === null || typeof conteo !== 'object' || Array.isArray(conteo)) return null;
+  let totalCentavos;
+  try {
+    totalCentavos = totalConteo(conteo);
+  } catch {
+    return null;
+  }
+  const filas = DENOMINACIONES_CAD.map((denominacion) => {
+    const cantidad = conteo[String(denominacion)] ?? 0;
+    return { denominacion, cantidad, importeCentavos: denominacion * cantidad };
+  });
+  return { filas, totalCentavos };
+}
+
 /** Clave estable de un artículo para el acumulado de productos del turno. */
 export function claveArticulo(linea) {
   if (linea.productoId) return `p_${linea.productoId}`;

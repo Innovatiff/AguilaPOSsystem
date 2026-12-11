@@ -4,16 +4,11 @@
  * pagos desde caja, y el resultado del cierre. La lógica del resumen vive en
  * js/turnos.js; aquí solo se pide y se muestra.
  */
-import { DENOMINACIONES_CAD, nombreMetodo } from './ticket.js';
+import { DENOMINACIONES_CAD, nombreDenominacion, nombreMetodo } from './ticket.js';
 import { centavosDesdeTexto } from './precios.js';
 import { formatearDuracion, totalConteo, nombreMovimiento, ventasNetas } from './turnos.js';
 import { h, dinero, abrirDialogo, pedirValor, tecladoNumerico } from './caja-ui.js';
-import { t, enIngles } from './idioma.js';
-
-/** 10000 → "$100"; 25 → "25 ¢". */
-export function nombreDenominacion(centavos) {
-  return centavos >= 100 ? `$${centavos / 100}` : `${centavos}${enIngles() ? '¢' : ' ¢'}`;
-}
+import { t } from './idioma.js';
 
 function montoDesdeTexto(texto, { permitirCero = false } = {}) {
   const limpio = String(texto ?? '').trim();

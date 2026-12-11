@@ -427,6 +427,15 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.waitForSelector('dialog[open] .resumen-turno', { timeout: 20000 });
   const z = await ultimaImpresion();
   v.ok('el corte Z trae ventas, horas, formas de pago y la diferencia', /CIERRE DE TURNO \(Z\)[\s\S]*Horas en caja[\s\S]*Efectivo[\s\S]*= Esperado[\s\S]*154\.70[\s\S]*Contado[\s\S]*154\.50[\s\S]*faltante[\s\S]*-0\.20/.test(z), z.slice(0, 120));
+  // Todas las denominaciones, de la mayor a la menor, también las que no había (en cero).
+  // La zona de impresión no se ve en pantalla: su texto sale sin espacios, así que se leen las celdas.
+  const tablaZ = await page.$$eval('#zona-impresion .recibo__conteo tr', (filas) => filas.map((tr) => [...tr.cells].map((celda) => celda.textContent).join('|')));
+  v.ok('el corte Z dice cuántos billetes y monedas de cada uno se contaron, con su importe', JSON.stringify(tablaZ) === JSON.stringify([
+    'Billete o moneda|Cant.|Importe', '$100|1|100.00', '$50|0|0.00', '$20|2|40.00', '$10|0|0.00', '$5|2|10.00', '$2|2|4.00', '$1|0|0.00', '25 ¢|2|0.50', '10 ¢|0|0.00', '5 ¢|0|0.00',
+  ]), JSON.stringify(tablaZ));
+  v.ok('y el total contado, después de la diferencia', /faltante[\s\S]*-0\.20[\s\S]*CONTEO POR BILLETES Y MONEDAS[\s\S]*Total contado\s*154\.50/.test(z), z.slice(z.indexOf('CONTEO POR'), z.indexOf('CONTEO POR') + 300));
+  const contadas = await page.$$eval('#zona-impresion .recibo__conteo-contada td:first-child', (celdas) => celdas.map((td) => td.textContent));
+  v.ok('en negrita, solo los billetes y monedas que sí se contaron', JSON.stringify(contadas) === JSON.stringify(['$100', '$20', '$5', '$2', '25 ¢']), JSON.stringify(contadas));
   await page.screenshot({ path: `${c.SALIDA}/caja-cierre.png` });
   await pulsarEnDialogo(page, 'Terminar');
   await page.waitForSelector('#pantalla-acceso:not([hidden])');
@@ -435,6 +444,8 @@ const totalTicket = (page) => page.textContent('#tot-total');
   const cajaLibre = await c.leerDoc('cajas/c1');
   v.ok('el turno queda cerrado con su resumen y la caja libre', cerrado?.estado === 'cerrado' && cerrado.efectivoContadoCentavos === 15450 && cerrado.diferenciaCentavos === -20
     && cerrado.resumen?.ventas === 2 && cerrado.resumen?.devoluciones === 1 && cerrado.resumen?.cancelaciones === 1 && cajaLibre.turnoActual === null, JSON.stringify({ e: cerrado?.estado, d: cerrado?.diferenciaCentavos, r: cerrado?.resumen?.ventas }));
+  const conteoGuardado = Object.entries(cerrado?.conteo ?? {}).sort(([a], [b]) => Number(b) - Number(a));
+  v.ok('el conteo por billetes y monedas queda guardado en el turno', JSON.stringify(conteoGuardado) === JSON.stringify([['10000', 1], ['2000', 2], ['500', 2], ['200', 2], ['25', 2]]), JSON.stringify(cerrado?.conteo));
   v.ok('vuelve a la pantalla de acceso, sin sesión', /Turno cerrado/.test(await page.textContent('#acceso-mensaje')));
   await tableta.waitForFunction(() => document.getElementById('aviso-titulo')?.textContent === 'Caja cerrada' && !document.getElementById('vista-aviso').hidden, null, { timeout: 15000 });
   v.ok('al cerrar el turno, la tableta dice «Caja cerrada»', true);

@@ -274,7 +274,7 @@ A cashier's shift on a register.
 | cerradoPor | usuario \| null | the cashier, or the admin who closed it |
 | cierreForzado | boolean | true when an admin closed someone else's shift |
 | efectivoContadoCentavos | integer \| null | cash counted at close |
-| conteo | map denomination → count \| null | e.g. `{ "2000": 3, "25": 4 }` |
+| conteo | map denomination → count \| null | e.g. `{ "2000": 3, "25": 4 }`; only counted denominations. null when only the total was typed (or an admin closed it from the back office). The Z report prints it as a table of every bill and coin (`filasConteo` in `js/turnos.js`) |
 | diferenciaCentavos | integer \| null | counted − expected (negative = short) |
 | resumen | map \| null | the Z summary (`resumirTurno` in `js/turnos.js`): counts, totals, tax bases, payment methods, cash section, voids, cancellations, by hour, by department, by product; reports add these up |
 | notaCierre | string \| null | |

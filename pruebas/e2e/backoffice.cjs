@@ -26,7 +26,7 @@ const caja = (extra = {}) => ({
 });
 
 /** Siembra un turno con sus ventas (y lo cierra con resumen si `cierre`). */
-async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, abre, cierre = null, contado = null, ventas: definiciones }) {
+async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, abre, cierre = null, contado = null, conteo = null, ventas: definiciones }) {
   const { lineaDeProducto, lineaDeDepartamento, calcularTicket, registrarPago, armarVenta, folioVenta, claveDia } = m.ticket;
   const productos = {
     tajin: { id: 'p-tajin', upc: '633148100013', nombre: 'CLASICO', marca: 'TAJIN', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' },
@@ -64,7 +64,7 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
     const resumen = m.turnos.resumirTurno({ turno: { ...turno, cerradoEn: cierre }, ventas, movimientos: [], hasta: cierre.getTime() });
     Object.assign(turno, {
       estado: 'cerrado', cerradoEn: cierre, cerradoPor: persona.codigo, cierreRegistradoEn: cierre, resumen,
-      efectivoContadoCentavos: contado, diferenciaCentavos: contado === null ? null : contado - resumen.efectivo.esperadoCentavos,
+      efectivoContadoCentavos: contado, conteo, diferenciaCentavos: contado === null ? null : contado - resumen.efectivo.esperadoCentavos,
     });
   }
   await c.rest('PATCH', `turnos/${id}`, c.campos(turno));
@@ -114,6 +114,7 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   // Hoy: Luis cerró en la mañana; María sigue abierta en Caja 1
   const luisHoy = await sembrarTurno(m, {
     id: 'turno-hoy-luis', persona: LUIS, cajaId: 'talbot-2', numeroCaja: 2, cajaNombre: 'Caja 2', abre: en(0, 7, 0), cierre: en(0, 12, 0), contado: 15000 + 1810,
+    conteo: { 10000: 1, 5000: 1, 1000: 1, 500: 1, 200: 1, 100: 1, 10: 1 }, // = 168.10, contado billete por billete
     ventas: [
       { fecha: en(0, 7, 40), metodo: 'efectivo', recibido: 2000, lineas: [['tajin', 3]] },
       { fecha: en(0, 9, 15), metodo: 'credito', lineas: [['maseca', 4], ['coca', 1]] },
@@ -294,8 +295,36 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   await page.click('dialog.editor--turno button:has-text("Verificar")');
   v.ok('verificar un turno cerrado: cuadra con sus tickets', /Cuadra/.test(await page.textContent('dialog.editor--turno .mensaje')));
   await page.screenshot({ path: `${c.SALIDA}/bo-turno-detalle.png` });
+  // El corte en pantalla: el conteo cabe en el ancho del rollo, de 80 mm y de 58 mm, sin cortarse.
+  const medidas = await page.$eval('dialog.editor--turno[open] .recibo--vista', (r) => {
+    const medir = () => {
+      const estilo = getComputedStyle(r);
+      const caja = r.getBoundingClientRect();
+      const izquierda = caja.left + parseFloat(estilo.paddingLeft);
+      const derecha = caja.right - parseFloat(estilo.paddingRight);
+      const tabla = r.querySelector('.recibo__conteo').getBoundingClientRect();
+      const celdas = [...r.querySelectorAll('.recibo__conteo td, .recibo__conteo th')];
+      return {
+        cabe: tabla.left >= izquierda - 0.5 && tabla.right <= derecha + 0.5 && celdas.every((celda) => celda.scrollWidth <= celda.clientWidth + 1),
+        anchoCompleto: Math.abs(tabla.width - (derecha - izquierda)) < 1,
+      };
+    };
+    const papel = r.dataset.papel;
+    const en80 = medir();
+    r.dataset.papel = '58';
+    const en58 = medir();
+    r.dataset.papel = papel;
+    return { en80, en58 };
+  });
+  v.ok('el conteo por billetes y monedas cabe en el rollo de 80 mm y en el de 58 mm', medidas.en80.cabe && medidas.en80.anchoCompleto && medidas.en58.cabe && medidas.en58.anchoCompleto, JSON.stringify(medidas));
   await page.click('dialog.editor--turno button:has-text("Imprimir corte Z")');
-  v.ok('reimprime el corte Z con horas', /CIERRE DE TURNO \(Z\)[\s\S]*Horas en caja[\s\S]*5 h 00 min/.test(await ultimaImpresion()));
+  const zLuis = await ultimaImpresion();
+  v.ok('reimprime el corte Z con horas', /CIERRE DE TURNO \(Z\)[\s\S]*Horas en caja[\s\S]*5 h 00 min/.test(zLuis));
+  // La zona de impresión no se ve en pantalla: su texto sale sin espacios, así que se leen las celdas.
+  const tablaLuis = await page.$$eval('#zona-impresion .recibo__conteo tr', (filas) => filas.map((tr) => [...tr.cells].map((celda) => celda.textContent).join('|')));
+  v.ok('y con el conteo por billetes y monedas que se hizo al cerrar', JSON.stringify(tablaLuis) === JSON.stringify([
+    'Billete o moneda|Cant.|Importe', '$100|1|100.00', '$50|1|50.00', '$20|0|0.00', '$10|1|10.00', '$5|1|5.00', '$2|1|2.00', '$1|1|1.00', '25 ¢|0|0.00', '10 ¢|1|0.10', '5 ¢|0|0.00',
+  ]) && /CONTEO POR BILLETES Y MONEDAS[\s\S]*Total contado\s*168\.10/.test(zLuis), JSON.stringify(tablaLuis));
   await page.click('dialog.editor--turno [data-cerrar]');
   await page.click('#tabla-abiertos tbody tr');
   await page.waitForSelector('dialog.editor--turno[open]');
@@ -307,6 +336,9 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   const cerrado = await c.leerDoc('turnos/turno-hoy-maria');
   const cajaLibre = await c.leerDoc('cajas/talbot-1');
   v.ok('el admin cierra el turno abierto: queda cerrado a su nombre y la caja libre', cerrado.estado === 'cerrado' && cerrado.cierreForzado === true && cerrado.cerradoPor === c.ADMIN.correo && cerrado.efectivoContadoCentavos === 18000 && cerrado.resumen?.ventas === 5 && cajaLibre.turnoActual === null);
+  const corteForzado = await page.textContent('dialog.editor--turno[open] .recibo--vista');
+  v.ok('su corte Z dice que se escribió solo el total, sin conteo por billetes y monedas',
+    /Se escribió solo el total, sin contar billetes y monedas\./.test(corteForzado) && !/CONTEO POR BILLETES/.test(corteForzado), corteForzado.slice(corteForzado.indexOf('Contado'), corteForzado.indexOf('Contado') + 200));
   await page.click('dialog.editor--turno [data-cerrar]');
 
   // ---- 5) reportes

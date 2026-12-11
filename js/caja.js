@@ -2483,7 +2483,7 @@ async function completarCierre({ turno, ventas, movimientos, config, tienda, con
       : tEs('Turno cerrado — vendido {vendido}, contado {contado}, diferencia {diferencia}', cifras),
     importeCentavos: conteo.totalCentavos,
   });
-  const cerrado = { ...turno, estado: 'cerrado', cerradoEn: ahora, cerradoPor: quien, cierreForzado: quien !== turno.cajero, efectivoContadoCentavos: conteo.totalCentavos };
+  const cerrado = { ...turno, estado: 'cerrado', cerradoEn: ahora, cerradoPor: quien, cierreForzado: quien !== turno.cajero, efectivoContadoCentavos: conteo.totalCentavos, conteo: conteo.conteo };
   const imprimirZ = () => imprimirSeguro(reciboTurno(cerrado, resumen, { tienda, config, tipo: 'Z', contadoCentavos: conteo.totalCentavos, ahora }));
   imprimirZ();
   await mostrarCorte({

@@ -4,7 +4,7 @@ import {
   t, tc, tEs, idioma, enIngles, locale, meridiano, hora12, diaYHora, numero, traducirTexto, cargarIngles, fijarIdioma, faltantes,
 } from '../../js/idioma.js';
 import { PLANTILLAS_EVENTO, traducirTextoEvento } from '../../js/eventos.js';
-import { nombreMetodo, formatearPorcentaje } from '../../js/ticket.js';
+import { nombreMetodo, formatearPorcentaje, nombreDenominacion } from '../../js/ticket.js';
 import { nombreMovimiento } from '../../js/turnos.js';
 import { EN } from '../../js/i18n/en.js';
 import { revisar } from '../../herramientas/revisar-idioma.mjs';
@@ -37,6 +37,8 @@ describe('idioma (js/idioma.js, js/i18n/)', () => {
     assert.equal(nombreMetodo('debito'), 'Débito');
     assert.equal(nombreMovimiento('retiro'), 'Retiro de efectivo');
     assert.equal(formatearPorcentaje(1300), '13 %');
+    assert.equal(nombreDenominacion(10000), '$100');
+    assert.equal(nombreDenominacion(25), '25 ¢');
   });
 
   it('en inglés: traduce, usa el contexto y lo que se guarda sigue en español', async () => {
@@ -58,6 +60,8 @@ describe('idioma (js/idioma.js, js/i18n/)', () => {
       assert.equal(nombreMetodo('debito'), 'Debit');
       assert.equal(nombreMovimiento('retiro'), 'Cash drop');
       assert.equal(formatearPorcentaje(1300), '13%');
+      assert.equal(nombreDenominacion(10000), '$100');
+      assert.equal(nombreDenominacion(25), '25¢');
     });
     assert.equal(t('Cancelar'), 'Cancelar', 'de vuelta en español');
     faltantes.delete('Texto que nadie tradujo');

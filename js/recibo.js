@@ -9,9 +9,9 @@
  * el idioma elegido en esta computadora (js/idioma.js); los datos (tienda,
  * productos, personas, departamentos) van como se escribieron.
  */
-import { formatearMonto, formatearPorcentaje, nombreMetodo, METODOS_PAGO, digitosFolio, textoPesoDeLinea, porUnidadDePeso } from './ticket.js';
+import { formatearMonto, formatearPorcentaje, nombreMetodo, METODOS_PAGO, digitosFolio, textoPesoDeLinea, porUnidadDePeso, nombreDenominacion } from './ticket.js';
 import { svgCode128C } from './code128.js';
-import { formatearDuracion, milisDe, nombreMovimiento, ventasNetas } from './turnos.js';
+import { formatearDuracion, milisDe, nombreMovimiento, ventasNetas, filasConteo } from './turnos.js';
 import { t, tc, traducirTexto } from './idioma.js';
 import { nombreDeLinea, nombreDepartamentoPorId } from './config-pos.js';
 
@@ -131,6 +131,44 @@ export function reciboVenta(venta, { tienda = null, config = {}, copia = false }
 }
 
 /**
+ * Corte Z: cuántos billetes y monedas de cada uno se contaron al cerrar, con
+ * su importe y el total (todas las denominaciones, también las que no había).
+ * Si en el cierre se escribió solo el total, una nota lo dice.
+ * @param {object|null|undefined} conteo turnos/{id}.conteo: {"10000": 1, "2000": 2, …}
+ * @param {number|null} contado efectivo contado, en centavos
+ * @returns {HTMLElement[]}
+ */
+function conteoPorDenominacion(conteo, contado) {
+  const datos = filasConteo(conteo);
+  if (!datos) {
+    const soloTotal = conteo === null && contado !== null && contado !== undefined;
+    return soloTotal ? [el('div', 'recibo__nota', t('Se escribió solo el total, sin contar billetes y monedas.'))] : [];
+  }
+  const encabezado = el('tr');
+  for (const texto of [t('Billete o moneda'), t('Cant.'), t('Importe')]) {
+    const celda = el('th', '', texto);
+    celda.scope = 'col';
+    encabezado.append(celda);
+  }
+  const cabeza = el('thead');
+  cabeza.append(encabezado);
+  const cuerpo = el('tbody');
+  for (const f of datos.filas) {
+    const renglon = el('tr', f.cantidad > 0 ? 'recibo__conteo-contada' : '');
+    renglon.append(el('td', '', nombreDenominacion(f.denominacion)), el('td', '', String(f.cantidad)), el('td', '', importe(f.importeCentavos)));
+    cuerpo.append(renglon);
+  }
+  const tabla = el('table', 'recibo__conteo');
+  tabla.append(cabeza, cuerpo);
+  return [
+    separador(),
+    el('div', 'recibo__subtitulo', t('CONTEO POR BILLETES Y MONEDAS')),
+    tabla,
+    fila(t('Total contado'), importe(datos.totalCentavos), 'recibo__fila--fuerte'),
+  ];
+}
+
+/**
  * Corte de turno: X (parcial, el turno sigue abierto) o Z (cierre).
  * @param {object} turno documento del turno
  * @param {object} resumen resultado de resumirTurno
@@ -183,6 +221,7 @@ export function reciboTurno(turno, resumen, { tienda = null, config = {}, tipo =
       const nombre = diferencia === 0 ? t('Diferencia (cuadra)') : diferencia > 0 ? t('Diferencia (sobrante)') : t('Diferencia (faltante)');
       r.append(fila(nombre, importe(diferencia), `recibo__fila--fuerte${diferencia !== 0 ? ' recibo__fila--alerta' : ''}`));
     }
+    if (tipo === 'Z') r.append(...conteoPorDenominacion(turno.conteo, contado));
     r.append(separador());
   }
 

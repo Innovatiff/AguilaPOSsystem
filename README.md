@@ -328,9 +328,12 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
 7. **Close the shift**: count the drawer by bills and coins (blind count: the
    expected amount is not shown), confirm with the PIN. The **Z report** prints:
    tickets, gross/net sales, discounts, returns, HST, payment methods, opening
-   float, cash sales, drops, expected vs counted and the difference, voids,
-   cancellations, drawer openings, approvals, first/last receipt and the
-   **hours at the register**. The register returns to its start screen.
+   float, cash sales, drops, expected vs counted and the difference, the
+   **count by bills and coins** (how many of each, from $100 down to 5¢, with
+   its amount and the total counted; if the cashier typed only the total, a
+   note says so), voids, cancellations, drawer openings, approvals, first/last
+   receipt and the **hours at the register**. The register returns to its start
+   screen.
 
 Keyboard: F1 shortcuts, F2 price check, F3 search, F4/Supr void line, F5
 quantity (weight on a weighed line), F6 hold, F7 ticket discount, F8 return, F9 more, F10 pay, ↑/↓ select

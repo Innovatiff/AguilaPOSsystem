@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { lineaDeProducto, lineaDeDepartamento, calcularTicket, registrarPago, armarVenta } from '../../js/ticket.js';
 import {
-  resumirTurno, sumarResumenes, diferenciasResumen, minutosTurno, formatearDuracion, totalConteo, ventasNetas,
+  resumirTurno, sumarResumenes, diferenciasResumen, minutosTurno, formatearDuracion, totalConteo, filasConteo, ventasNetas,
   milisDe, claveArticulo, efectoMovimiento,
 } from '../../js/turnos.js';
+import { DENOMINACIONES_CAD } from '../../js/ticket.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', nombre: 'Clasico', marca: 'Tajin', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' };
 const AGUACATE = { id: 'p-aguacate', plu: '4225', nombre: 'Aguacate', presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' };
@@ -100,5 +101,28 @@ describe('utilidades de turno', () => {
     assert.equal(claveArticulo({ productoId: null, upc: null, departamento: 'carniceria' }), 'd_carniceria');
     assert.equal(efectoMovimiento({ tipo: 'retiro', importeCentavos: 500 }), -500);
     assert.equal(efectoMovimiento({ tipo: 'apertura', importeCentavos: 0 }), 0);
+  });
+
+  it('conteo para el corte Z: todas las denominaciones, de mayor a menor, con su importe', () => {
+    const { filas, totalCentavos } = filasConteo({ 10000: 1, 2000: 2, 500: 2, 200: 2, 25: 2 });
+    assert.deepEqual(filas.map((f) => f.denominacion), [...DENOMINACIONES_CAD]);
+    assert.deepEqual(filas.map((f) => f.cantidad), [1, 0, 2, 0, 2, 2, 0, 2, 0, 0]);
+    assert.deepEqual(filas.map((f) => f.importeCentavos), [10000, 0, 4000, 0, 1000, 400, 0, 50, 0, 0]);
+    assert.equal(totalCentavos, 15450);
+    // Las claves llegan como texto desde Firestore: igual que con números.
+    assert.deepEqual(filasConteo({ '5000': 3, '5': 1 }).filas.filter((f) => f.cantidad).map((f) => [f.denominacion, f.cantidad, f.importeCentavos]), [[5000, 3, 15000], [5, 1, 5]]);
+    // Cajón vacío contado billete por billete: todo en cero, pero sí hay conteo.
+    const vacio = filasConteo({});
+    assert.equal(vacio.totalCentavos, 0);
+    assert.ok(vacio.filas.every((f) => f.cantidad === 0 && f.importeCentavos === 0) && vacio.filas.length === DENOMINACIONES_CAD.length);
+  });
+
+  it('sin conteo por billetes y monedas, o con uno dañado, no hay desglose que imprimir', () => {
+    for (const conteo of [null, undefined, 'x', 15450, [], [1, 2]]) assert.equal(filasConteo(conteo), null, String(conteo));
+    assert.equal(filasConteo({ 1: 3 }), null, 'denominación que no existe');
+    assert.equal(filasConteo({ 2000: -1 }), null, 'cantidad negativa');
+    assert.equal(filasConteo({ 2000: 1.5 }), null, 'cantidad con decimales');
+    assert.equal(filasConteo({ 2000: '2' }), null, 'cantidad como texto');
+    assert.equal(filasConteo({ 2000: 100000 }), null, 'cantidad fuera de rango');
   });
 });

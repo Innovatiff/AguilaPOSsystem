@@ -47,6 +47,11 @@ export const LIMITES_TICKET = Object.freeze({
 /** Billetes y monedas canadienses en circulación, en centavos (sin el centavo). */
 export const DENOMINACIONES_CAD = Object.freeze([10000, 5000, 2000, 1000, 500, 200, 100, 25, 10, 5]);
 
+/** Billete o moneda para mostrar o imprimir: 10000 → "$100"; 25 → "25 ¢" (en inglés, "25¢"). */
+export function nombreDenominacion(centavos) {
+  return centavos >= 100 ? `$${centavos / 100}` : `${centavos}${enIngles() ? '¢' : ' ¢'}`;
+}
+
 // ------------------------------------------------------------- aritmética entera
 
 /** División entera redondeando la mitad lejos de cero: 5/2 → 3, −5/2 → −3, 7/2 → 4. */
