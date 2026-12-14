@@ -318,6 +318,9 @@ async function abrirDetalle(id) {
     if (cerrado) {
       dialogo.close();
       await cargarPeriodo();
+      if (cerrado === 'pendiente') {
+        mostrarMensaje($('mensaje'), 'aviso', t('El cierre quedó en cola y se envía solo en cuanto vuelva la conexión. No lo cierres otra vez; deja esta página abierta hasta que se envíe.'));
+      }
       abrirDetalle(turno.id);
     }
   });
@@ -374,9 +377,8 @@ function cerrarComoAdmin(turno) {
         const diferencia = contadoCentavos === null ? null : contadoCentavos - resumen.efectivo.esperadoCentavos;
         const promesa = cerrarTurno({ turno: actual.turno, resumen, contadoCentavos, conteo: null, diferenciaCentavos: diferencia, nota: nota.value.trim() || null, quien: personal.usuario });
         promesa.catch(() => {});
-        const estado = await esperarConfirmacion(promesa, 10000);
-        if (estado === 'pendiente') throw new Error(t('Sin conexión con el servidor: el cierre se enviará al volver la red.'));
-        resultado = true;
+        // 'pendiente': ya está en cola (red lenta). No es un error: otro clic mandaría un segundo cierre.
+        resultado = await esperarConfirmacion(promesa, 10000);
         dialogo.close();
       } catch (error) {
         mostrarMensaje(mensaje, 'error', t('No se pudo cerrar: {error}', { error: error?.code ? mensajeError(error) : error.message }));

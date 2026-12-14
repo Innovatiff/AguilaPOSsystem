@@ -167,6 +167,14 @@ export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) 
     if (metodo === 'efectivo' && !devolucion && montoCentavos > Math.abs(estado.pendienteEfectivoCentavos) + EXCESO_MAXIMO_CENTAVOS) {
       throw new Error(t('El monto recibido ({monto}) es demasiado alto. Revisa lo que escribiste.', { monto: dinero(montoCentavos) }));
     }
+    // Con tarjeta u otro no hay cambio: más de lo que falta es un error de dedo (o efectivo extra que
+    // no quedaría registrado). Antes se recortaba sin avisar.
+    if (metodo !== 'efectivo' && montoCentavos > Math.abs(estado.pendienteCentavos)) {
+      const valores = { metodo: nombreMetodo(metodo).toLowerCase(), monto: dinero(montoCentavos), falta: dinero(Math.abs(estado.pendienteCentavos)) };
+      throw new Error(devolucion
+        ? t('Con {metodo} no se puede devolver {monto}: solo faltan {falta}. Revisa el monto.', valores)
+        : t('Con {metodo} no se puede cobrar {monto}: solo faltan {falta}. Revisa el monto.', valores));
+    }
     const resultado = registrarPago(totalCentavos, pagos, { metodo, montoCentavos });
     pagos.push(resultado.pago);
     campo.value = '';

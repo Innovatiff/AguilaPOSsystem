@@ -23,6 +23,7 @@ import {
   writeBatch,
   serverTimestamp,
   Timestamp,
+  waitForPendingWrites,
   autenticacionSecundaria,
   signInWithEmailAndPassword,
   signOut,
@@ -35,6 +36,65 @@ import { usuarioDe } from './identidad.js';
 import { t } from './idioma.js';
 
 const conId = (instantanea) => ({ id: instantanea.id, ...instantanea.data() });
+
+// ------------------------------------------------------------- cola de escrituras y reloj
+
+/**
+ * Espera a que el servidor confirme todo lo que la sesión tiene en cola. Firestore
+ * guarda la cola de cada usuario aparte: lo que no se envió antes de cerrar la
+ * sesión se queda en esta computadora hasta que esa misma persona vuelve a entrar
+ * aquí. Por eso la caja no cierra la sesión con algo en cola.
+ * @param {number} [ms] tiempo máximo; sin él espera lo que haga falta (sin conexión, hasta que vuelva)
+ * @returns {Promise<boolean>} true si ya no queda nada en cola; false si se acabó el tiempo
+ */
+export function esperarEnvios(ms = null) {
+  const listo = waitForPendingWrites(db).then(() => true, () => true); // rechaza solo si cambia el usuario: ya no es su cola
+  if (ms === null) return listo;
+  return Promise.race([listo, new Promise((resolver) => { setTimeout(() => resolver(false), ms); })]);
+}
+
+/**
+ * Diferencia entre el reloj de esta computadora y el del servidor, en ms
+ * (positivo: la computadora va adelantada). Se mide con la hora a la que
+ * Firebase emite un token nuevo de la sesión, que pone el servidor (al segundo).
+ * null sin sesión, sin conexión o si tarda más de `esperaMs`.
+ */
+export async function desfaseReloj({ esperaMs = 6000 } = {}) {
+  const usuario = auth.currentUser;
+  if (!usuario) return null;
+  try {
+    const antes = Date.now();
+    const resultado = await Promise.race([
+      usuario.getIdTokenResult(true),
+      new Promise((_, rechazar) => { setTimeout(() => rechazar(new Error('tiempo')), esperaMs); }),
+    ]);
+    const despues = Date.now();
+    const emitido = Date.parse(resultado.issuedAtTime);
+    return Number.isFinite(emitido) ? Math.round((antes + despues) / 2 - emitido) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Si el servidor guardó una escritura pero la confirmación se perdió (se cayó la
+ * red justo después), el SDK la vuelve a mandar al reconectar y las reglas la
+ * rechazan, porque ventas y movimientos no se modifican y un turno cerrado no se
+ * vuelve a cerrar. Antes de dar un rechazo por bueno se pregunta al servidor si
+ * ya está guardada (`yaEsta`); si lo está, no hubo error.
+ */
+function confirmarEscritura(promesa, yaEsta) {
+  return promesa.catch(async (error) => {
+    if (error?.code !== 'permission-denied') throw error;
+    let guardada = false;
+    try {
+      guardada = await yaEsta();
+    } catch {
+      // sin conexión o sin permiso para leerla: el rechazo queda
+    }
+    if (!guardada) throw error;
+  });
+}
 
 // ------------------------------------------------------------- configuración, cajas y tiendas
 
@@ -218,7 +278,11 @@ export function cerrarTurno({ turno, resumen, contadoCentavos = null, conteo = n
     notaCierre: nota,
   });
   lote.update(doc(db, 'cajas', turno.caja), { turnoActual: null, turnoCajero: null, turnoCajeroNombre: null, turnoDesde: null });
-  return lote.commit();
+  return confirmarEscritura(lote.commit(), async () => {
+    const d = await getDocFromServer(doc(db, 'turnos', turno.id));
+    const datos = d.exists() ? d.data() : null;
+    return datos?.estado === 'cerrado' && datos.cerradoPor === quien && datos.efectivoContadoCentavos === contadoCentavos;
+  });
 }
 
 // ------------------------------------------------------------- ventas y movimientos
@@ -273,7 +337,10 @@ export async function leerTurnoCompleto(turnoId, { servidor = false } = {}) {
  */
 export function guardarVenta(venta) {
   const ref = doc(collection(db, 'ventas'));
-  const promesa = setDoc(ref, { ...venta, registradoEn: serverTimestamp() });
+  const promesa = confirmarEscritura(setDoc(ref, { ...venta, registradoEn: serverTimestamp() }), async () => {
+    const d = await getDocFromServer(ref);
+    return d.exists() && d.data().folio === venta.folio;
+  });
   return { id: ref.id, promesa };
 }
 
@@ -389,7 +456,8 @@ export function registrarMovimiento({ turno, personal, tipo, importeCentavos = 0
     fecha: Timestamp.fromMillis(Date.now()),
     registradoEn: serverTimestamp(),
   };
-  return { id: ref.id, datos, promesa: setDoc(ref, datos) };
+  const promesa = confirmarEscritura(setDoc(ref, datos), async () => (await getDocFromServer(ref)).exists());
+  return { id: ref.id, datos, promesa };
 }
 
 // ------------------------------------------------------------- NIP y autorizaciones

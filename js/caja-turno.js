@@ -19,17 +19,50 @@ function montoDesdeTexto(texto, { permitirCero = false } = {}) {
   return centavos;
 }
 
-/** Fondo de cambio con el que empieza el turno. */
+/**
+ * En la línea de venta el precio se teclea en centavos (499 = $4.99); en estos
+ * diálogos, en dólares (20 = $20.00). Un monto escrito sin punto decimal que
+ * llega a `desde` puede ser esa costumbre («2000» por $20.00): se confirma.
+ */
+async function confirmarMonto(centavos, texto, { desde, titulo, frase }) {
+  if (/[.,]/.test(String(texto)) || centavos < desde) return true;
+  // Enter (el botón principal) es «Corregir»: un Enter de más no registra el monto grande.
+  const respuesta = await abrirDialogo({
+    titulo,
+    cuerpo: [
+      h('p', { class: 'dlg__texto', text: frase }),
+      h('p', { class: 'dlg__nota', text: t('Aquí el monto va en dólares: 20 son $20.00. Si querías {otro}, corrige el monto.', { otro: dinero(Math.round(centavos / 100)) }) }),
+    ],
+    botones: [
+      { texto: t('Sí, {monto}', { monto: dinero(centavos) }), valor: 'si' },
+      { texto: t('Corregir'), valor: 'corregir', principal: true },
+    ],
+    alAbrir: (ctx) => ctx.boton('corregir')?.focus(),
+  });
+  return respuesta === 'si';
+}
+
+/**
+ * Fondo de cambio con el que empieza el turno. El campo empieza vacío: se
+ * escribe lo que se contó (el efectivo esperado del corte parte de aquí; un
+ * fondo aceptado sin contar hace que el corte salga con diferencia).
+ */
 export function pedirFondo({ sugeridoCentavos = 15000 } = {}) {
   const opciones = [...new Set([sugeridoCentavos, 10000, 15000, 20000, 0])];
   return pedirValor({
     titulo: t('Fondo inicial de la caja'),
     etiqueta: t('Efectivo que hay en el cajón al empezar'),
-    nota: t('Cuenta el fondo de cambio que te entregaron. Queda en el comprobante de apertura y en el corte.'),
-    inicial: (sugeridoCentavos / 100).toFixed(2),
+    nota: t('Cuenta el efectivo del cajón y escribe cuánto hay (normalmente {monto}). El corte parte de esta cifra: si no es lo que hay, sale con diferencia.', { monto: dinero(sugeridoCentavos) }),
+    placeholder: (sugeridoCentavos / 100).toFixed(2),
     interpretar: (texto) => montoDesdeTexto(texto, { permitirCero: true }),
     vista: (centavos) => t('Fondo: {monto}', { monto: dinero(centavos) }),
     rapidos: opciones.map((c) => ({ texto: dinero(c), valor: (c / 100).toFixed(2) })),
+    rapidosAceptan: false,
+    revisar: (centavos, texto) => confirmarMonto(centavos, texto, {
+      desde: 100000,
+      titulo: t('Fondo inicial de la caja'),
+      frase: t('El fondo inicial sería de {monto}.', { monto: dinero(centavos) }),
+    }),
     aceptar: t('Abrir turno'),
   });
 }
@@ -161,10 +194,20 @@ const AYUDA_MOVIMIENTO = Object.freeze({
  */
 export function pedirMovimiento(tipo) {
   const motivo = h('input', { id: 'movimiento-motivo', autocomplete: 'off', maxlength: 120, placeholder: tipo === 'pago' ? t('Ej. Pago a proveedor de tortillas') : t('Opcional') });
-  const campo = h('input', { id: 'movimiento-monto', inputmode: 'none', autocomplete: 'off', maxlength: 9 });
+  const campo = h('input', { id: 'movimiento-monto', inputmode: 'none', autocomplete: 'off', maxlength: 9, placeholder: '0.00' });
+  // Lo que se va a registrar, en grande: «2000» son $2,000.00, no $20.00.
+  const previa = h('p', { class: 'dlg__previa', id: 'movimiento-previa', 'aria-live': 'polite' });
+  campo.addEventListener('input', () => {
+    try {
+      previa.textContent = campo.value.trim() === '' ? '' : t('Se registra: {monto}', { monto: dinero(montoDesdeTexto(campo.value)) });
+    } catch {
+      previa.textContent = '';
+    }
+  });
   const cuerpo = [
     h('p', { class: 'dlg__nota', text: AYUDA_MOVIMIENTO[tipo] }),
-    h('div', { class: 'campo-monto' }, h('label', { for: 'movimiento-monto', text: t('Monto') }), campo),
+    h('div', { class: 'campo-monto' }, h('label', { for: 'movimiento-monto', text: t('Monto (en dólares)') }), campo),
+    previa,
     h('label', { for: 'movimiento-motivo', text: tipo === 'pago' ? t('Motivo (obligatorio)') : t('Motivo') }),
     motivo,
     tecladoNumerico({ destino: campo, decimal: true }),
@@ -177,10 +220,20 @@ export function pedirMovimiento(tipo) {
       { texto: t('Registrar e imprimir'), valor: 'aceptar', principal: true },
     ],
     alAbrir: () => campo.focus(),
-    alPulsar: (_valor, ctx) => {
+    alPulsar: async (_valor, ctx) => {
       const importeCentavos = montoDesdeTexto(campo.value);
       const texto = motivo.value.trim();
       if (tipo === 'pago' && texto === '') throw new Error(t('Escribe el motivo del pago.'));
+      const seguro = await confirmarMonto(importeCentavos, campo.value, {
+        desde: 10000,
+        titulo: nombreMovimiento(tipo),
+        frase: t('{movimiento} de {monto}.', { movimiento: nombreMovimiento(tipo), monto: dinero(importeCentavos) }),
+      });
+      if (!seguro) {
+        campo.focus();
+        campo.select();
+        return;
+      }
       ctx.cerrar({ importeCentavos, motivo: texto || null });
     },
   });

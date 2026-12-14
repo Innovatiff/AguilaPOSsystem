@@ -4,7 +4,8 @@
  * tickets, los recibos, los cortes y el día de los reportes: si la
  * computadora tiene otra zona (Windows suele traer la del Pacífico de
  * fábrica), todo sale con otra hora. Aquí solo se detecta, para avisar.
- * Módulo puro.
+ * También el aviso de un reloj mal puesto (la diferencia con el servidor la
+ * mide js/pos-datos.js). Módulo puro.
  */
 import { t } from './idioma.js';
 
@@ -72,5 +73,38 @@ export function avisoZona(distinta = zonaDistinta()) {
     : distinta.horas > 0
       ? t('La hora de esta computadora no es la de Ontario ({zona}): va {horas} h adelante.', { zona, horas })
       : t('La zona horaria de esta computadora ({zona}) no sigue el horario de verano de Ontario.', { zona });
-  return `${cual} ${t('Los recibos, los cortes y los reportes salen con esa hora. Cambia la zona horaria de la computadora a la hora del Este (Toronto) y vuelve a abrir Chrome.')}`;
+  return `${cual} ${t('Los recibos, los cortes y los reportes salen con esa hora. Cambia solo la zona horaria de la computadora a la hora del Este (Toronto), sin mover la hora a mano, y vuelve a abrir Chrome.')}`;
+}
+
+/**
+ * Reloj de la computadora contra el del servidor. Las reglas rechazan ventas,
+ * movimientos y cierres con la hora más de 5 min adelantada (y ventas de antes
+ * de abrir el turno), así que con el reloj mal la caja no cobra: se pierde la
+ * venta. Pasa si alguien «arregla» la hora a mano en vez de la zona horaria.
+ * Con esta diferencia o más se avisa y se detiene el cobro.
+ */
+export const TOLERANCIA_RELOJ_MS = 3 * 60 * 1000;
+
+/** `desfaseMs`: computadora − servidor (positivo = adelantado); null o NaN = no se sabe. */
+export const relojMal = (desfaseMs) => Number.isFinite(desfaseMs) && Math.abs(desfaseMs) >= TOLERANCIA_RELOJ_MS;
+
+const formatoHora = new Map();
+function horaEnZona(ms, zona) {
+  if (!formatoHora.has(zona)) formatoHora.set(zona, new Intl.DateTimeFormat('en-CA', { timeZone: zona, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }));
+  return formatoHora.get(zona).format(ms);
+}
+
+/**
+ * Aviso cuando la hora (no la zona) de la computadora está mal; null si está
+ * bien o no se sabe. `ahora`: la hora de la computadora.
+ */
+export function avisoReloj(desfaseMs, { ahora = Date.now(), zonaTienda = ZONA_TIENDA } = {}) {
+  if (!relojMal(desfaseMs)) return null;
+  const minutos = Math.round(Math.abs(desfaseMs) / 60000);
+  const cuanto = minutos >= 90 ? t('{n} h', { n: Math.round(minutos / 6) / 10 }) : t('{n} min', { n: minutos });
+  const valores = { cuanto, hora: horaEnZona(ahora - desfaseMs, zonaTienda) };
+  const cual = desfaseMs > 0
+    ? t('El reloj de esta computadora va {cuanto} adelantado: en Ontario son las {hora}.', valores)
+    : t('El reloj de esta computadora va {cuanto} atrasado: en Ontario son las {hora}.', valores);
+  return `${cual} ${t('Con el reloj así el servidor rechaza las ventas, por eso la caja no cobra. En Windows: Configuración → Hora e idioma → Fecha y hora → activa «Establecer la hora automáticamente» y elige la zona (UTC-05:00) Hora del Este. Luego vuelve a abrir Chrome.')}`;
 }

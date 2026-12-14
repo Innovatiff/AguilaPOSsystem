@@ -316,7 +316,7 @@ async function avisoZonaEsperado(zona) {
 }
 
 /** El aviso, con la forma que debe tener (cualquiera de las tres) y, con la zona de Toronto, las 3 h de verdad. */
-const FORMA_AVISO_ZONA = /^(La hora de esta computadora no es la de Ontario \(America\/Los_Angeles\): va [\d.]+ h (atrás|adelante)|La zona horaria de esta computadora \(America\/Los_Angeles\) no sigue el horario de verano de Ontario)\. Los recibos, los cortes y los reportes salen con esa hora\. Cambia la zona horaria de la computadora a la hora del Este \(Toronto\) y vuelve a abrir Chrome\.$/;
+const FORMA_AVISO_ZONA = /^(La hora de esta computadora no es la de Ontario \(America\/Los_Angeles\): va [\d.]+ h (atrás|adelante)|La zona horaria de esta computadora \(America\/Los_Angeles\) no sigue el horario de verano de Ontario)\. Los recibos, los cortes y los reportes salen con esa hora\. Cambia solo la zona horaria de la computadora a la hora del Este \(Toronto\), sin mover la hora a mano, y vuelve a abrir Chrome\.$/;
 function avisoPacificoBienFormado(texto) {
   return FORMA_AVISO_ZONA.test(texto) && (ZONA_TIENDA_E2E !== 'America/Toronto' || texto.includes('(America/Los_Angeles): va 3 h atrás.'));
 }

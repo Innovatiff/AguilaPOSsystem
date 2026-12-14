@@ -161,6 +161,13 @@ kbd {
   color: #ffd977;
 }
 
+.barra__reloj[data-reloj="mal"] {
+  padding: 2px 8px;
+  border-radius: var(--pos-radio-chico);
+  background: rgba(255, 99, 99, 0.25);
+  color: #ffb3b3;
+}
+
 .barra__boton {
   display: inline-flex;
   align-items: center;
@@ -503,6 +510,20 @@ kbd {
   font-size: 16px;
   font-weight: 600;
   line-height: 1.45;
+}
+
+/* El reloj (la hora, no la zona) está mal: el servidor rechazaría las ventas y la caja no cobra. */
+.acceso__zona[data-tipo="reloj"] {
+  background: rgba(255, 99, 99, 0.2);
+  color: #ffb3b3;
+}
+
+/* Quedan escrituras en cola: la sesión no se cierra hasta que lleguen al servidor. */
+.acceso__estado[data-tipo="enviando"] {
+  max-width: 34em;
+  background: rgba(255, 207, 90, 0.16);
+  color: #ffd977;
+  font-weight: 600;
 }
 
 .acceso__form {
@@ -1415,6 +1436,15 @@ dialog.dlg--pantalla {
   margin: 0;
   color: var(--pos-suave);
   font-size: 14px;
+  line-height: 1.4;
+}
+
+/* Lo que se va a registrar, en grande (retiros, entradas, pagos desde caja). */
+.dlg__previa {
+  margin: 0;
+  min-height: 1.4em;
+  font-size: 20px;
+  font-weight: 700;
   line-height: 1.4;
 }
 

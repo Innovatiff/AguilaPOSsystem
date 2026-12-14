@@ -234,7 +234,6 @@ export const BACKOFFICE = Object.freeze({
   'Cerrado desde el back office': 'Closed from the back office',
   'Sin conexión con el servidor: para cerrar el turno hacen falta sus últimas ventas y movimientos. Intenta de nuevo cuando haya internet.': 'No connection to the server: closing the shift needs its latest sales and cash movements. Try again when you are online.',
   'Este turno ya se cerró.': 'This shift is already closed.',
-  'Sin conexión con el servidor: el cierre se enviará al volver la red.': 'No connection to the server: the close will be sent when the network is back.',
   'No se pudo cerrar: {error}': 'Could not close the shift: {error}',
   // CSV de horas (reporte para personas)
   persona: 'cashier',
@@ -330,4 +329,5 @@ export const BACKOFFICE = Object.freeze({
   'NIP cambiado. Úsalo la próxima vez que entres.': 'PIN changed. Use it the next time you sign in.',
   'Contraseña cambiada.': 'Password changed.',
   'Ese NIP ya lo tiene otra persona. Elige otro.': 'Someone else already has that PIN. Choose another one.',
+  'El cierre quedó en cola y se envía solo en cuanto vuelva la conexión. No lo cierres otra vez; deja esta página abierta hasta que se envíe.': 'The close is queued and will be sent as soon as the connection is back. Do not close it again; keep this page open until it is sent.',
 });

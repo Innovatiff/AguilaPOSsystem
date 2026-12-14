@@ -124,11 +124,17 @@ export function tecladoNumerico({ destino, decimal = false, dobleCero = false, a
     }
     if (!campo || campo.disabled || campo.readOnly) return;
     const valor = campo.value;
+    // Lo seleccionado se reemplaza, como con el teclado físico: un campo que llega con «1»
+    // seleccionado y recibe un 3 queda en 3, no en 13.
+    const desde = campo.selectionStart ?? valor.length;
+    const hasta = campo.selectionEnd ?? valor.length;
+    const seleccion = document.activeElement === campo && hasta > desde;
+    const resto = seleccion ? valor.slice(0, desde) + valor.slice(hasta) : valor;
     let nuevo = valor;
-    if (tecla === '⌫') nuevo = valor.slice(0, -1);
+    if (tecla === '⌫') nuevo = seleccion ? resto : valor.slice(0, -1);
     else if (tecla === 'C') nuevo = '';
-    else if (tecla === '.' && valor.includes('.')) return;
-    else nuevo = valor + tecla;
+    else if (tecla === '.' && resto.includes('.')) return;
+    else nuevo = seleccion ? valor.slice(0, desde) + tecla + valor.slice(hasta) : valor + tecla;
     if (campo.maxLength > 0 && nuevo.length > campo.maxLength) return;
     campo.value = nuevo;
     campo.dispatchEvent(new Event('input', { bubbles: true }));
@@ -285,14 +291,17 @@ export function informar({ titulo, texto, nota = null, boton = t('Entendido') })
  * @param {string} [o.inicial]
  * @param {string} [o.nota]
  * @param {boolean} [o.decimal] tecla "." en el teclado
- * @param {Array<{texto: string, valor: string}>} [o.rapidos] botones que rellenan el campo y aceptan
+ * @param {Array<{texto: string, valor: string}>} [o.rapidos] botones que rellenan el campo y (con `rapidosAceptan`) aceptan
+ * @param {boolean} [o.rapidosAceptan] false: el botón rápido solo rellena; se acepta aparte
+ * @param {string} [o.placeholder]
+ * @param {(valor: any, texto: string) => Promise<boolean>|boolean} [o.revisar] última revisión antes de aceptar (p. ej. confirmar un monto grande); false = seguir editando
  * @param {string} [o.aceptar]
  * @param {string} [o.prefijo] p. ej. "$"
  * @param {number} [o.maximo] longitud máxima del texto
  */
-export function pedirValor({ titulo, etiqueta, interpretar, vista = null, inicial = '', nota = null, decimal = true, rapidos = [], aceptar = t('Aceptar'), maximo = 10, antes = null }) {
+export function pedirValor({ titulo, etiqueta, interpretar, vista = null, inicial = '', nota = null, decimal = true, rapidos = [], rapidosAceptan = true, placeholder = '', revisar = null, aceptar = t('Aceptar'), maximo = 10, antes = null }) {
   const id = `campo-valor-${contadorDialogos + 1}`;
-  const campo = h('input', { id, inputmode: 'none', autocomplete: 'off', maxlength: maximo, value: inicial });
+  const campo = h('input', { id, inputmode: 'none', autocomplete: 'off', maxlength: maximo, value: inicial, placeholder });
   const previa = h('p', { class: 'dlg__nota', 'aria-live': 'polite' });
   const cuerpo = [];
   if (antes) cuerpo.push(antes);
@@ -308,7 +317,8 @@ export function pedirValor({ titulo, etiqueta, interpretar, vista = null, inicia
       onclick: () => {
         campo.value = r.valor;
         campo.dispatchEvent(new Event('input', { bubbles: true }));
-        ctxDialogo?.pulsar('aceptar');
+        if (rapidosAceptan) ctxDialogo?.pulsar('aceptar');
+        else campo.focus();
       },
     }))));
   }
@@ -337,8 +347,13 @@ export function pedirValor({ titulo, etiqueta, interpretar, vista = null, inicia
       campo.focus();
       campo.select();
     },
-    alPulsar: (_valor, ctx) => {
+    alPulsar: async (_valor, ctx) => {
       const valor = interpretar(campo.value);
+      if (revisar && !(await revisar(valor, campo.value))) {
+        campo.focus();
+        campo.select();
+        return;
+      }
       ctx.cerrar({ valor });
     },
   }).then((r) => (r && typeof r === 'object' ? r.valor : null));

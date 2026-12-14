@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { ZONA_TIENDA, desfaseZona, zonaDistinta, avisoZona } from '../../js/zona-horaria.js';
+import { ZONA_TIENDA, desfaseZona, zonaDistinta, avisoZona, TOLERANCIA_RELOJ_MS, relojMal, avisoReloj } from '../../js/zona-horaria.js';
 import { cargarIngles, fijarIdioma } from '../../js/idioma.js';
 
 // 11 de diciembre de 2026, 15:18 en Ontario (la apertura del turno con el recibo de las 12:18).
@@ -45,6 +45,35 @@ describe('zona horaria de la computadora (js/zona-horaria.js)', () => {
     fijarIdioma('en');
     try {
       assert.match(avisoZona({ zona: 'America/Los_Angeles', horas: -3 }), /^This computer is not on Ontario time \(America\/Los_Angeles\): it is 3 h behind\. .*Eastern Time \(Toronto\)/);
+    } finally {
+      fijarIdioma(null);
+    }
+  });
+
+  it('el aviso de zona pide cambiar solo la zona, sin mover la hora a mano', () => {
+    assert.match(avisoZona({ zona: 'America/Los_Angeles', horas: -3 }), /Cambia solo la zona horaria de la computadora a la hora del Este \(Toronto\), sin mover la hora a mano, y vuelve a abrir Chrome\.$/);
+  });
+
+  it('el reloj mal puesto: desde 3 min de diferencia con el servidor (las reglas aceptan 5)', () => {
+    assert.equal(TOLERANCIA_RELOJ_MS, 3 * 60 * 1000);
+    for (const desfase of [null, undefined, NaN, 0, 59_000, -179_999, 179_999]) assert.equal(relojMal(desfase), false, String(desfase));
+    for (const desfase of [180_000, -180_000, 10 * 60_000, 3 * 3_600_000]) assert.equal(relojMal(desfase), true, String(desfase));
+    assert.equal(avisoReloj(null), null);
+    assert.equal(avisoReloj(60_000), null);
+  });
+
+  it('el aviso del reloj dice cuánto va, la hora real de Ontario y cómo corregirlo, en español y en inglés', async () => {
+    // Alguien movió la hora 3 h en vez de cambiar la zona: la computadora marca 18:18 y en Ontario son las 15:18.
+    const tresHoras = 3 * 3_600_000;
+    assert.match(avisoReloj(tresHoras, { ahora: APERTURA.getTime() + tresHoras }),
+      /^El reloj de esta computadora va 3 h adelantado: en Ontario son las 15:18\. Con el reloj así el servidor rechaza las ventas, por eso la caja no cobra\. En Windows: .*Establecer la hora automáticamente/);
+    assert.match(avisoReloj(-10 * 60_000, { ahora: APERTURA.getTime() - 10 * 60_000 }), /^El reloj de esta computadora va 10 min atrasado: en Ontario son las 15:18\./);
+    assert.match(avisoReloj(150 * 60_000, { ahora: APERTURA.getTime() }), /va 2\.5 h adelantado/);
+    await cargarIngles();
+    fijarIdioma('en');
+    try {
+      assert.match(avisoReloj(tresHoras, { ahora: APERTURA.getTime() + tresHoras }), /^This computer's clock is 3 h fast: it is 15:18 in Ontario\. With the clock like this the server rejects sales/);
+      assert.match(avisoReloj(-10 * 60_000, { ahora: APERTURA.getTime() - 10 * 60_000 }), /^This computer's clock is 10 min slow: it is 15:18 in Ontario\./);
     } finally {
       fijarIdioma(null);
     }

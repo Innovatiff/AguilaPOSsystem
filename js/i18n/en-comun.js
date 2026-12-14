@@ -199,5 +199,10 @@ export const COMUN = Object.freeze({
   'La hora de esta computadora no es la de Ontario ({zona}): va {horas} h atrás.': 'This computer is not on Ontario time ({zona}): it is {horas} h behind.',
   'La hora de esta computadora no es la de Ontario ({zona}): va {horas} h adelante.': 'This computer is not on Ontario time ({zona}): it is {horas} h ahead.',
   'La zona horaria de esta computadora ({zona}) no sigue el horario de verano de Ontario.': "This computer's time zone ({zona}) does not follow Ontario's daylight saving time.",
-  'Los recibos, los cortes y los reportes salen con esa hora. Cambia la zona horaria de la computadora a la hora del Este (Toronto) y vuelve a abrir Chrome.': "Receipts, shift reports and reports use that time. Set the computer's time zone to Eastern Time (Toronto) and reopen Chrome.",
+  'Los recibos, los cortes y los reportes salen con esa hora. Cambia solo la zona horaria de la computadora a la hora del Este (Toronto), sin mover la hora a mano, y vuelve a abrir Chrome.': "Receipts, shift reports and reports use that time. Change only the computer's time zone to Eastern Time (Toronto), without moving the clock by hand, and reopen Chrome.",
+  '{n} h': '{n} h',
+  '{n} min': '{n} min',
+  'El reloj de esta computadora va {cuanto} adelantado: en Ontario son las {hora}.': "This computer's clock is {cuanto} fast: it is {hora} in Ontario.",
+  'El reloj de esta computadora va {cuanto} atrasado: en Ontario son las {hora}.': "This computer's clock is {cuanto} slow: it is {hora} in Ontario.",
+  'Con el reloj así el servidor rechaza las ventas, por eso la caja no cobra. En Windows: Configuración → Hora e idioma → Fecha y hora → activa «Establecer la hora automáticamente» y elige la zona (UTC-05:00) Hora del Este. Luego vuelve a abrir Chrome.': 'With the clock like this the server rejects sales, so the register will not take payments. In Windows: Settings → Time & language → Date & time → turn on "Set time automatically" and choose the time zone (UTC-05:00) Eastern Time. Then reopen Chrome.',
 });

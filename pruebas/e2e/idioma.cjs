@@ -102,7 +102,9 @@ const espanolEn = (texto) => (ESPANOL.exec(texto) ?? [null])[0];
   v.ok('un NIP equivocado: «Incorrect PIN.»', (await page.textContent('#acceso-mensaje')) === 'Incorrect PIN.', await page.textContent('#acceso-mensaje'));
   await page.fill('#acceso-nip', c.EMPLEADA.nip);
   await page.waitForSelector('dialog[open]');
-  v.ok('el fondo inicial, en inglés', (await tituloDialogo(page)) === 'Register Opening Float' && /Open shift/.test(await abierto(page).textContent('.dlg__pie')));
+  v.ok('el fondo inicial, en inglés', (await tituloDialogo(page)) === 'Register Opening Float' && /Open shift/.test(await abierto(page).textContent('.dlg__pie'))
+    && /Count the cash in the drawer and type how much there is \(usually \$150\.00\)/.test(await abierto(page).textContent()));
+  await abierto(page).locator('input').fill('150.00');
   await pulsarEnDialogo(page, 'Open shift');
   await page.waitForSelector('#pantalla-venta:not([hidden])', { timeout: 20000 });
   const apertura = await ultimaImpresion();

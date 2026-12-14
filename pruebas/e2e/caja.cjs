@@ -121,8 +121,28 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('un NIP que no es de nadie no entra (con 6 dígitos lo intenta solo)', /NIP incorrecto/.test(await page.textContent('#acceso-mensaje')));
   await page.fill('#acceso-nip', c.EMPLEADA.nip);
   await page.waitForSelector('dialog[open]');
-  v.ok('pide el fondo inicial con el sugerido', /Fondo inicial/.test(await abierto(page).textContent('h2')) && (await abierto(page).locator('input').inputValue()) === '150.00');
+  const campoFondo = abierto(page).locator('input');
+  v.ok('pide el fondo inicial con el campo vacío: se escribe lo que se contó (el de costumbre solo de muestra)',
+    /Fondo inicial/.test(await abierto(page).locator('h2').textContent()) && (await campoFondo.inputValue()) === '' && (await campoFondo.getAttribute('placeholder')) === '150.00'
+      && /normalmente \$150\.00/.test(await abierto(page).locator('.dlg__nota').last().textContent()));
   await page.screenshot({ path: `${c.SALIDA}/caja-fondo.png` });
+  await pulsarEnDialogo(page, 'Abrir turno');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('sin escribir el fondo no abre el turno', (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Escribe el monto.' && (await c.leerDoc('cajas/c1')).turnoActual === null);
+  await abierto(page).locator('.rapidos button', { hasText: '$150.00' }).click();
+  v.ok('el botón rápido solo escribe el monto (el turno se abre con «Abrir turno»)', (await campoFondo.inputValue()) === '150.00' && (await page.locator('dialog[open]').count()) === 1);
+  await campoFondo.evaluate((campo) => campo.select());
+  await abierto(page).locator('.teclado .tecla[data-tecla="2"]').click();
+  v.ok('el teclado en pantalla reemplaza lo seleccionado, como el teclado físico (antes quedaba 150.002)', (await campoFondo.inputValue()) === '2', await campoFondo.inputValue());
+  await campoFondo.fill('15000');
+  await pulsarEnDialogo(page, 'Abrir turno');
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 2);
+  v.ok('«15000» sin punto pide confirmar: aquí son dólares ($15,000.00), no centavos como en la línea de venta',
+    /El fondo inicial sería de \$15,000\.00\./.test(await abierto(page).textContent()) && /Si querías \$150\.00, corrige el monto\./.test(await abierto(page).textContent()));
+  await pulsarEnDialogo(page, 'Corregir');
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 1);
+  v.ok('al corregir vuelve al fondo, sin abrir el turno', (await c.leerDoc('cajas/c1')).turnoActual === null);
+  await campoFondo.fill('150');
   await pulsarEnDialogo(page, 'Abrir turno');
   await page.waitForSelector('#pantalla-venta:not([hidden])', { timeout: 20000 });
   const cajaAbierta = await c.leerDoc('cajas/c1');
@@ -281,7 +301,12 @@ const totalTicket = (page) => page.textContent('#tot-total');
     (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Elige primero la forma de pago: Efectivo (E), Débito (D), Crédito (C) u Otro (O).'
       && (await abierto(page).locator('.metodos').getAttribute('data-falta')) === 'true' && (await abierto(page).locator('.pago__lista li').count()) === 0);
   await abierto(page).locator('.metodos [data-metodo="debito"]').click();
-  await page.keyboard.type('20');
+  await page.keyboard.type('99');
+  await page.keyboard.press('Enter');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('con tarjeta no se registra más de lo que falta (antes se recortaba sin avisar)',
+    (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Con débito no se puede cobrar $99.00: solo faltan $30.37. Revisa el monto.'
+      && (await abierto(page).locator('.pago__lista li').count()) === 0, await abierto(page).locator('.mensaje-pos[role="alert"]').textContent());
   await page.keyboard.press('e');
   v.ok('cambiar de forma de pago borra el monto escrito para la otra', (await abierto(page).locator('#pago-monto').inputValue()) === '');
   v.ok('con «E» (efectivo) se quita la marca y el cobro muestra lo que falta redondeado',
@@ -425,6 +450,16 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.screenshot({ path: `${c.SALIDA}/caja-menu.png` });
   await abierto(page).locator('.menu-funciones button', { hasText: 'Retiro de efectivo' }).click();
   await page.waitForSelector('dialog[open] #movimiento-monto');
+  await page.fill('#movimiento-monto', '2000');
+  v.ok('el retiro muestra en grande lo que se va a registrar', (await page.textContent('#movimiento-previa')) === 'Se registra: $2,000.00', await page.textContent('#movimiento-previa'));
+  await pulsarEnDialogo(page, 'Registrar e imprimir');
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 2);
+  v.ok('«2000» sin punto pide confirmar: quizá eran $20.00',
+    /Retiro de efectivo de \$2,000\.00\./.test(await abierto(page).textContent()) && /Si querías \$20\.00, corrige el monto\./.test(await abierto(page).textContent()));
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 1);
+  v.ok('un Enter de más no lo registra: Enter es «Corregir»', (await page.inputValue('#movimiento-monto')) === '2000'
+    && ![...(await c.leerColeccion('movimientosCaja')).values()].some((m) => m.tipo === 'retiro'));
   await page.fill('#movimiento-monto', '20');
   await pulsarEnDialogo(page, 'Registrar e imprimir');
   await esperarSinDialogo(page);
@@ -437,6 +472,19 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('el corte X sale sin el efectivo esperado (conteo a ciegas)', /CORTE PARCIAL \(X\)/.test(corteX) && !/EFECTIVO EN CAJA/.test(corteX));
   await pulsarEnDialogo(page, 'Volver a vender');
   await esperarSinDialogo(page);
+  await page.keyboard.press('F9');
+  await page.waitForSelector('dialog[open] .menu-funciones');
+  await abierto(page).locator('.menu-funciones button', { hasText: 'Reimprimir último ticket' }).click();
+  await esperarSinDialogo(page);
+  v.ok('la copia del ticket se imprime', /\*\*\* COPIA \*\*\*/.test(await ultimaImpresion()));
+  let aperturas = [];
+  for (let i = 0; i < 30 && aperturas.length < 2; i += 1) {
+    aperturas = [...(await c.leerColeccion('movimientosCaja')).values()].filter((m) => m.tipo === 'apertura' && m.turno === turnoId);
+    if (aperturas.length < 2) await page.waitForTimeout(300);
+  }
+  v.ok('la impresora abre el cajón con el corte X y con la copia: quedan registrados como aperturas, con el motivo',
+    aperturas.length === 2 && aperturas.some((m) => m.motivo === 'Corte X') && aperturas.some((m) => /^Copia del ticket \d{6}-01-\d{4}$/.test(m.motivo ?? '')) && aperturas.every((m) => m.importeCentavos === 0),
+    JSON.stringify(aperturas.map((m) => m.motivo)));
 
   // ---- 8) bloquear y desbloquear
   await page.click('#btn-bloquear');
@@ -539,9 +587,31 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('cada movimiento lleva quién, en qué caja y en qué turno', eventos.every((e) => e.cajero === c.EMPLEADA.codigo && e.caja === 'c1' && e.cajaNombre === 'Caja 1' && e.turno === turnoId), JSON.stringify(eventos.find((e) => e.cajero !== c.EMPLEADA.codigo || e.caja !== 'c1') ?? {}));
   v.ok('el cierre queda como «Turno cerrado» con lo contado', /contado \$154\.50/.test(eventos.find((e) => e.tipo === 'turno_cerrado')?.texto ?? ''), eventos.find((e) => e.tipo === 'turno_cerrado')?.texto);
 
+  // ---- 11) otra computadora con el reloj 10 minutos adelantado: el servidor rechazaría sus ventas, así que no abre turno
+  const reloj = await c.nuevaPagina(browser, { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+  await reloj.page.clock.install({ time: Date.now() + 10 * 60 * 1000 });
+  await reloj.page.goto(`${c.BASE}/caja/`, { waitUntil: 'domcontentloaded' });
+  await reloj.page.waitForSelector('#pantalla-configurar:not([hidden])');
+  await reloj.page.fill('#config-identificador', JEFA.correo);
+  await reloj.page.fill('#config-secreto', JEFA.nip);
+  await reloj.page.click('#config-entrar');
+  await reloj.page.waitForSelector('#config-cajas:not([hidden]) button');
+  await reloj.page.click('#config-cajas button:has-text("Caja 1")');
+  await reloj.page.waitForSelector('#pantalla-acceso:not([hidden])');
+  await reloj.page.fill('#acceso-nip', c.EMPLEADA.nip);
+  await reloj.page.waitForFunction(() => /reloj/.test(document.getElementById('acceso-mensaje')?.textContent ?? ''), null, { timeout: 20000 });
+  const avisoReloj = await reloj.page.textContent('#acceso-zona');
+  v.ok('con el reloj 10 min adelantado no abre turno y dice cómo corregirlo',
+    (await reloj.page.textContent('#acceso-mensaje')) === 'El reloj de esta computadora está mal puesto (lee el aviso bajo la hora). Corrígelo y vuelve a entrar.'
+      && /^El reloj de esta computadora va 10 min adelantado: en Ontario son las \d\d:\d\d\. Con el reloj así el servidor rechaza las ventas/.test(avisoReloj)
+      && (await reloj.page.getAttribute('#acceso-zona', 'data-tipo')) === 'reloj' && (await reloj.page.getAttribute('#barra-reloj', 'data-reloj')) === 'mal'
+      && (await c.leerDoc('cajas/c1')).turnoActual === null && !(await reloj.page.isVisible('dialog[open]')), avisoReloj);
+  await reloj.page.screenshot({ path: `${c.SALIDA}/caja-reloj-mal.png` });
+  await reloj.ctx.close();
+
   await page.setViewportSize({ width: 1024, height: 768 });
   await page.screenshot({ path: `${c.SALIDA}/caja-acceso-1024.png` });
-  v.terminar(errores);
+  v.terminar([...errores, ...reloj.errores]);
   await browser.close();
 })().catch((error) => {
   console.error(error);

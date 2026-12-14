@@ -21,7 +21,7 @@ import {
   observarConfigPos, observarCaja, observarTienda, observarTurno,
   turnosAbiertosDe, abrirTurno, cerrarTurno, leerTurnoCompleto,
   observarVentasDeTurno, observarMovimientosDeTurno, guardarVenta, registrarMovimiento, registrarEvento,
-  comprobarSecretoEnServidor, autorizarComoAdmin,
+  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj,
 } from './pos-datos.js';
 import { configConDefectos, nombreDepartamento, nombreDeLinea } from './config-pos.js';
 import { movimientosDeVenta, cuentaDesdeConteo } from './inventario.js';
@@ -57,7 +57,7 @@ import { hayTableta, actualizarPantalla } from './pantalla-remota.js';
 import { t as tx, tc, tEs, locale } from './idioma.js';
 import { botonIdioma } from './boton-idioma.js';
 import { traducirTextoEvento } from './eventos.js';
-import { avisoZona } from './zona-horaria.js';
+import { avisoZona, avisoReloj, relojMal } from './zona-horaria.js';
 
 const $ = (id) => document.getElementById(id);
 const PANTALLAS = ['cargando', 'configurar', 'acceso', 'venta'];
@@ -94,6 +94,7 @@ const estado = {
   cerradoFuera: false,
   saliendo: false,
   suscripciones: [],
+  relojDesfase: null, // reloj de la computadora − servidor (ms), medido al entrar; null = no se sabe
 };
 
 /**
@@ -218,6 +219,56 @@ function tic() {
     minutoZona = minuto;
     pintarZona();
   }
+  vigilarReloj();
+}
+
+/** Date.now() − performance.now(): no cambia mientras nadie mueva el reloj de la computadora. */
+let marcaReloj = null;
+
+/** Si alguien cambia la hora de la computadora con la caja abierta, se vuelve a medir contra el servidor. */
+function vigilarReloj() {
+  const marca = Date.now() - performance.now();
+  const salto = marcaReloj !== null && Math.abs(marca - marcaReloj) > 60_000;
+  marcaReloj = marca;
+  if (!salto) return;
+  if (auth.currentUser) {
+    revisarReloj().then((aviso) => {
+      if (aviso && estado.pantalla === 'venta') avisar(aviso, 'error', 0);
+    });
+  } else {
+    // Sin sesión no se puede medir: se borra lo medido (al entrar se mide otra vez).
+    estado.relojDesfase = null;
+    pintarZona();
+  }
+}
+
+let midiendoReloj = null;
+
+/**
+ * Mide el reloj de la computadora contra el del servidor (necesita sesión y
+ * conexión; si no se puede, queda «no se sabe» y no se detiene nada).
+ * @returns {Promise<string|null>} el aviso si el reloj está mal, o null
+ */
+function revisarReloj() {
+  midiendoReloj ??= desfaseReloj()
+    .then((desfase) => {
+      estado.relojDesfase = desfase;
+      pintarZona();
+      return avisoReloj(desfase);
+    })
+    .finally(() => { midiendoReloj = null; });
+  return midiendoReloj;
+}
+
+/**
+ * Con el reloj mal el servidor rechaza ventas, movimientos y cierres (y se
+ * perderían): no se cobra ni se registra nada hasta que se corrija. Antes de
+ * negarse se mide otra vez, por si ya lo corrigieron.
+ */
+async function exigirRelojBien() {
+  if (!relojMal(estado.relojDesfase)) return;
+  const aviso = await revisarReloj();
+  if (aviso) throw fallo(aviso);
 }
 
 /**
@@ -226,18 +277,21 @@ function tic() {
  * reloj de la barra se pinta de amarillo.
  */
 function pintarZona() {
-  const aviso = avisoZona();
+  const zona = avisoZona();
+  const horaMal = avisoReloj(estado.relojDesfase);
+  const aviso = horaMal ?? zona;
   const p = $('acceso-zona');
   p.hidden = !aviso;
   p.textContent = aviso ?? '';
+  if (horaMal) p.dataset.tipo = 'reloj';
+  else delete p.dataset.tipo;
   const reloj = $('barra-reloj');
-  if (aviso) {
-    reloj.dataset.zona = 'distinta';
-    reloj.title = aviso;
-  } else {
-    delete reloj.dataset.zona;
-    reloj.removeAttribute('title');
-  }
+  if (zona) reloj.dataset.zona = 'distinta';
+  else delete reloj.dataset.zona;
+  if (horaMal) reloj.dataset.reloj = 'mal';
+  else delete reloj.dataset.reloj;
+  if (aviso) reloj.title = aviso;
+  else reloj.removeAttribute('title');
 }
 
 // ===================================================================== asignar la computadora a una caja
@@ -401,6 +455,7 @@ async function entrar() {
   } finally {
     entrando = false;
     if (!enVenta) {
+      await esperarEnviosAntesDeSalir();
       await cerrarSesionSilenciosa().catch(() => {});
       estado.personal = null;
       ocupadoAcceso(false);
@@ -422,6 +477,8 @@ async function prepararTurno(personal, nip) {
   if (!caja) throw fallo(tx('Esta caja ya no existe en el back office. Un administrador debe asignar la computadora a otra caja.'));
   if (!caja.activo) throw fallo(tx('{caja} está desactivada en el back office.', { caja: caja.nombre }));
   actualizarAsignacion(caja);
+  // Con el reloj mal el servidor rechazaría las ventas: no se abre ni se retoma el turno (el aviso queda bajo el reloj).
+  if (await revisarReloj()) throw fallo(tx('El reloj de esta computadora está mal puesto (lee el aviso bajo la hora). Corrígelo y vuelve a entrar.'));
 
   if (caja.turnoActual) {
     if (caja.turnoCajero === personal.usuario) {
@@ -597,6 +654,7 @@ async function salir({ turnoCerrado = false, mensaje = null, tipo = 'info' } = {
     local.borrarEspera(cajaId);
     local.borrarVerificador(cajaId);
   }
+  await esperarEnviosAntesDeSalir();
   try {
     await cerrarSesionSilenciosa();
   } catch {
@@ -608,6 +666,28 @@ async function salir({ turnoCerrado = false, mensaje = null, tipo = 'info' } = {
   estado.cerrando = false;
   mostrarAcceso({ mensaje, tipo });
   estado.saliendo = false;
+}
+
+/**
+ * Antes de cerrar la sesión: si quedan ventas, movimientos o el cierre sin
+ * llegar al servidor (sin internet), la caja espera aquí a que se envíen, con la
+ * pantalla de entrada bloqueada. Firestore guarda la cola de cada persona aparte:
+ * con la sesión cerrada se quedarían en esta computadora hasta que esa misma
+ * persona volviera a entrar aquí, y el turno seguiría abierto en el servidor.
+ * Nadie pierde nada esperando: sin conexión tampoco se puede abrir un turno.
+ */
+async function esperarEnviosAntesDeSalir() {
+  if (!auth.currentUser || await esperarEnvios(1500)) return;
+  mostrar('acceso');
+  const a = estado.asignacion;
+  if (a) {
+    $('acceso-caja').textContent = a.nombre;
+    $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
+  }
+  ocupadoAcceso(true, tx('Enviando…'));
+  estadoAcceso(tx('Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.'), 'enviando');
+  await esperarEnvios();
+  estadoAcceso(null);
 }
 
 /** El turno se cerró desde otro lugar (un administrador, desde el back office o desde otra caja). */
@@ -1475,8 +1555,10 @@ async function venderDepartamento(depto, { precioCentavos = null, upc = null } =
   if (precio > LIMITES_TICKET.precioCentavos) throw fallo(tx('El precio es demasiado alto.'));
   const devolucion = estado.ticket.modo === 'devolucion';
   const limite = estado.config.limiteVentaLibreCentavos;
-  if (!devolucion && limite > 0 && precio > limite) {
-    const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(precio), nombre: depto.nombre, limite: dinero(limite) }));
+  // El límite es por línea: «3 ×» de $150 son $450.
+  const importe = precio * (estado.multiplicador ?? 1);
+  if (!devolucion && limite > 0 && importe > limite) {
+    const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
     if (!autorizado) return false;
   }
   const cantidad = tomarMultiplicador() ?? 1;
@@ -1958,7 +2040,11 @@ function anularLinea(linea) {
   t.lineas = t.lineas.filter((l) => l.id !== linea.id);
   t.lineasAnuladas += 1;
   t.lineasAnuladasCentavos += Math.abs(detalle?.importeCentavos ?? 0);
-  if (t.lineas.length === 0) t.descuentoTicket = null;
+  if (t.lineas.length === 0) {
+    t.descuentoTicket = null;
+    // La autorización era para lo que llevaba este ticket: el siguiente cliente necesita la suya.
+    if (t.autorizacion?.tipo === 'modificacion') t.autorizacion = null;
+  }
   estado.seleccion = null;
   cambio();
   avisar(tx('Línea anulada: {nombre}', { nombre: nombreLinea(linea) }), 'info', 2200);
@@ -2181,6 +2267,7 @@ async function cancelarTicket() {
 async function cobrarTicket() {
   const t = estado.ticket;
   if (t.lineas.length === 0) return;
+  await exigirRelojBien();
   const calculo = calcular();
   const devolucion = t.modo === 'devolucion';
   if (devolucion && calculo.totalCentavos >= 0) throw fallo(tx('La devolución no tiene importe.'));
@@ -2313,6 +2400,24 @@ function imprimirVenta(venta, { copia = false } = {}) {
   imprimirSeguro(reciboVenta(venta, { tienda: estado.tienda, config: estado.config, copia }));
 }
 
+/**
+ * La impresora abre el cajón con todo lo que imprime: una copia de un ticket o
+ * un corte X lo abren sin venta. Queda registrado como apertura de cajón, con
+ * el motivo, igual que «Abrir cajón».
+ */
+function registrarAperturaPorImpresion(motivo) {
+  if (!estado.turno || !estado.personal) return;
+  const movimiento = registrarMovimiento({ turno: estado.turno, personal: estado.personal, tipo: 'apertura', importeCentavos: 0, motivo });
+  movimiento.promesa.catch((error) => avisar(tx('No se pudo registrar la apertura: {error}', { error: mensajeDe(error) }), 'error', 0));
+  evento('efectivo', tEs('Apertura de cajón sin venta — {motivo}', { motivo }), { importeCentavos: 0, ticket: null });
+}
+
+/** Copia de un ticket ya cobrado (abre el cajón: queda registrado). */
+function imprimirCopia(venta) {
+  imprimirVenta(venta, { copia: true });
+  registrarAperturaPorImpresion(tEs('Copia del ticket {folio}', { folio: venta.folio }));
+}
+
 function mostrarCobrado(venta) {
   estado.cobrado = venta;
   const devolucion = venta.tipo === 'devolucion';
@@ -2354,7 +2459,7 @@ async function verTicket(venta) {
       { texto: tx('Reimprimir'), valor: 'reimprimir', principal: true },
     ],
     alPulsar: (_valor, ctx) => {
-      imprimirVenta(venta, { copia: true });
+      imprimirCopia(venta);
       ctx.cerrar(true);
     },
   });
@@ -2397,7 +2502,7 @@ async function ticketsDelTurno() {
     },
     alPulsar: () => {
       if (!elegida) throw new Error(tx('Elige un ticket de la lista.'));
-      imprimirVenta(elegida, { copia: true });
+      imprimirCopia(elegida);
       avisar(tx('Copia del ticket {folio} enviada a la impresora.', { folio: elegida.folio }), 'ok');
     },
   });
@@ -2410,6 +2515,7 @@ function resumenActual() {
 }
 
 async function movimientoEfectivo(tipo) {
+  await exigirRelojBien();
   const datos = await pedirMovimiento(tipo);
   if (!datos) return;
   if (tipo !== 'entrada' && datos.importeCentavos > resumenActual().efectivo.esperadoCentavos) {
@@ -2427,7 +2533,7 @@ async function abrirCajon() {
   const motivo = await pedirTexto({
     titulo: tc('titulo', 'Abrir cajón'),
     etiqueta: tx('Motivo (opcional)'),
-    nota: tx('Se imprime un comprobante (la impresora abre el cajón) y queda registrado en el corte.'),
+    nota: tx('Se imprime un comprobante (la impresora abre el cajón) y queda registrado en el corte. No cambia el efectivo esperado: si sacas o metes dinero, usa Retiro, Pago desde caja o Entrada.'),
     aceptar: tx('Abrir cajón'),
   });
   if (motivo === null) return;
@@ -2440,7 +2546,10 @@ async function abrirCajon() {
 async function corteX() {
   const resumen = resumenActual();
   const ocultar = estado.config.conteoCiego && estado.personal.rol !== 'admin';
-  const imprimirX = () => imprimirSeguro(reciboTurno(estado.turno, resumen, { tienda: estado.tienda, config: estado.config, tipo: 'X', ocultarEfectivo: ocultar }));
+  const imprimirX = () => {
+    imprimirSeguro(reciboTurno(estado.turno, resumen, { tienda: estado.tienda, config: estado.config, tipo: 'X', ocultarEfectivo: ocultar }));
+    registrarAperturaPorImpresion(tEs('Corte X'));
+  };
   imprimirX();
   await mostrarCorte({ turno: estado.turno, resumen, tipo: 'X', pendientes: estado.pendientes, alReimprimir: imprimirX, terminar: tx('Volver a vender'), ocultarEsperado: ocultar });
 }
@@ -2532,6 +2641,7 @@ async function completarCierre({ turno, ventas, movimientos, config, tienda, con
 
 async function cerrarMiTurno() {
   if (estado.ticket.lineas.length) throw fallo(tx('Cobra o cancela el ticket en curso antes de cerrar el turno.'));
+  await exigirRelojBien();
   const espera = ticketsEnEspera();
   const seguir = await confirmar({
     titulo: tc('titulo', 'Cerrar turno'),
@@ -2597,7 +2707,14 @@ async function cerrarTurnoAjeno(caja, admin) {
     return;
   }
   ocupadoAcceso(true, tx('Leyendo el turno…'));
-  const { turno, ventas, movimientos } = await leerTurnoCompleto(caja.turnoActual);
+  const delServidor = async () => {
+    try {
+      return await leerTurnoCompleto(caja.turnoActual, { servidor: true });
+    } catch {
+      throw fallo(tx('Sin conexión con el servidor: para cerrar el turno hacen falta sus últimas ventas y movimientos. Intenta de nuevo cuando haya internet.'));
+    }
+  };
+  const { turno, ventas, movimientos } = await delServidor();
   if (!turno || turno.estado !== 'abierto') throw fallo(tx('Ese turno ya no está abierto.'));
   const [config, tienda] = await Promise.all([leerConfigPos().catch(() => estado.config), leerTienda(turno.tienda).catch(() => null)]);
   const previo = resumirTurno({ turno, ventas, movimientos, departamentos: config.departamentos });
@@ -2612,7 +2729,10 @@ async function cerrarTurnoAjeno(caja, admin) {
     return;
   }
   ocupadoAcceso(true, tx('Cerrando el turno…'));
-  await completarCierre({ turno, ventas, movimientos, config, tienda, conteo, quien: admin.usuario, nota: tx('Cerrado en la caja por {nombre}', { nombre: admin.nombre }) });
+  // Lo que llegó al servidor mientras se contaba (otra caja que recuperó la conexión) también entra en el corte.
+  const final = await delServidor();
+  if (!final.turno || final.turno.estado !== 'abierto') throw fallo(tx('Ese turno ya no está abierto.'));
+  await completarCierre({ turno: final.turno, ventas: final.ventas, movimientos: final.movimientos, config, tienda, conteo, quien: admin.usuario, nota: tx('Cerrado en la caja por {nombre}', { nombre: admin.nombre }) });
   mensajeAcceso(tx('Turno de {nombre} cerrado. La caja está libre.', { nombre: turno.cajeroNombre }), 'info');
 }
 
@@ -2816,7 +2936,7 @@ async function menuMas() {
   switch (elegido) {
     case 'reimprimir':
       if (!estado.ultimaVenta) throw fallo(tx('Todavía no hay tickets en este turno.'));
-      imprimirVenta(estado.ultimaVenta, { copia: true });
+      imprimirCopia(estado.ultimaVenta);
       return undefined;
     case 'tickets': return ticketsDelTurno();
     case 'cajon': return abrirCajon();
@@ -3110,7 +3230,7 @@ function conectarEventos() {
     if (estado.pantalla === 'venta' && !estado.bloqueada) encolar(dialogoBascula);
   });
   $('btn-reimprimir').addEventListener('click', () => {
-    if (estado.cobrado) imprimirVenta(estado.cobrado, { copia: true });
+    if (estado.cobrado) imprimirCopia(estado.cobrado);
   });
   $('btn-nuevo-ticket').addEventListener('click', ocultarCobrado);
 
@@ -3185,12 +3305,16 @@ async function arrancar() {
         if (turno?.estado === 'abierto') {
           estado.personal = personal;
           await iniciarVenta(turno, { bloqueada: sinBloqueo !== turno.id });
+          revisarReloj().then((aviso) => {
+            if (aviso) avisar(aviso, 'error', 0);
+          });
           return;
         }
       }
     } catch (error) {
       console.warn('No se pudo retomar la sesión', error);
     }
+    await esperarEnviosAntesDeSalir();
     await cerrarSesionSilenciosa().catch(() => {});
   }
   if (sinClave) {

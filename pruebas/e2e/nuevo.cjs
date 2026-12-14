@@ -120,6 +120,7 @@ function altaSembrada({ upc, nombre, marca = null, presentacion = '', quien, nom
   await page.waitForSelector('#pantalla-acceso:not([hidden])');
   await page.fill('#acceso-nip', c.EMPLEADA.nip);
   await page.waitForSelector('dialog[open]');
+  await abierto(page).locator('input').fill('150.00');
   await pulsarEnDialogo(page, 'Abrir turno');
   await page.waitForSelector('#pantalla-venta:not([hidden])', { timeout: 20000 });
   await esperarSinDialogo(page);

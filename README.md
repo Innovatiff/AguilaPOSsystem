@@ -301,7 +301,13 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
 **A cashier's day**
 
 1. **Open the shift**: only the 6-digit PIN on the register's start screen, then the
-   opening float (suggested amount from Configuración). An opening slip prints.
+   opening float. The field starts empty: type what you counted in the drawer
+   (the usual amount from Configuración is shown as a hint, and its quick
+   buttons only fill the field). The expected cash at close starts from this
+   number, so a float accepted without counting makes the close come out off.
+   An amount typed without a decimal point of $1,000 or more asks first (on the
+   sale line `499` means $4.99; in these windows `499` means $499.00). An
+   opening slip prints.
 2. **Sell**: scan; or type a PLU (4–5 digits; weighed items wait for the scale); or
    type letters to search by name; `3×` (or `3*`) then scan adds three; type a
    price and touch a department key for items without a code (`499` = $4.99).
@@ -313,18 +319,29 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
    never records a card sale as cash; after a partial payment the method is
    chosen again for the rest. Cash has quick bills and the change in big digits
    (cash totals round to 5 ¢, Canada has no pennies); split payments are
-   allowed. The receipt prints by itself. Once the server has the ticket, what was sold comes out of the
+   allowed. A card or "other" payment cannot be more than what is still owed
+   (there is no change or cashback to record): the register says so instead of
+   cutting the amount. The receipt prints by itself. Once the server has the ticket, what was sold comes out of the
    store's stock (Inventario), for products that have stock there.
 3. **Needs an admin**: discounts (line or ticket), price changes, returns, and
-   open-price sales above the limit. An admin types their own PIN on
+   open-price sales above the limit (per line: `3×` a $150 item counts as $450).
+   An admin types their own PIN on
    the register (a separate session; the cashier stays signed in). One approval
-   covers the ticket. Admins selling at the register need no approval.
+   covers the ticket; voiding every line ends it, so the next customer needs a
+   new one. Admins selling at the register need no approval.
 4. **Returns** (F8): scan the original receipt (or type its number, or "Sin
    recibo"), get the approval, scan the items, refund in cash or to the card.
 5. **Other functions** (F9): reprint, tickets of the shift, open drawer, cash
    drop to the safe, cash in, payout from the drawer, X report (mid-shift),
    lock, close shift, customer display, full screen, keyboard shortcuts. **En espera** (F6) holds
-   up to 6 tickets. Cancelled tickets and voided lines are recorded.
+   up to 6 tickets. Cancelled tickets and voided lines are recorded. The printer
+   opens the drawer with everything it prints, so a reprinted receipt or an X
+   report is recorded as a drawer opening with its reason ("Copia del ticket …",
+   "Corte X"). "Abrir cajón" does not change the expected cash: money taken out
+   or put in goes through cash drop, payout or cash in. Those amounts are in
+   dollars and show what will be recorded in big digits; one typed without a
+   decimal point of $100 or more asks first ("2000" is $2,000.00, not $20.00).
+   The on-screen keypad replaces a selected value, like the keyboard.
 6. **Lock** when stepping away (button or Ctrl+B); the PIN unlocks it.
    Reloading the page or a power cut keeps the shift and the ticket in progress,
    and the register comes back locked.
@@ -346,8 +363,17 @@ C credit, O other, then Enter.
 If a register or back-office computer is not on Ontario time (Windows often
 ships set to Pacific time), the register's start screen and every back-office
 page say so, and the register's clock turns yellow: receipts, shift reports and
-the days in reports would carry that computer's time. Set the time zone to
-Eastern Time (Toronto) in Windows and reopen Chrome.
+the days in reports would carry that computer's time. Set only the time zone to
+Eastern Time (Toronto) in Windows, without moving the clock by hand, and reopen
+Chrome.
+
+The clock itself is checked too: when someone signs in at the register (and
+whenever the computer's clock is changed with the register open) it is compared
+with the server. If it is off by 3 minutes or more, the server would reject the
+sales (it accepts at most 5 minutes ahead), so the register says by how much and
+what time it really is in Ontario, turns its clock red, and does not open a
+shift or take payments until it is fixed (Windows: Settings → Time & language →
+Date & time → "Set time automatically").
 
 **Rules that keep the money right** (`js/ticket.js`, `firestore.rules`):
 integer cents everywhere; catalog prices are before tax; HST is computed once
@@ -359,14 +385,19 @@ to the cashier's own shift, the server time of each ticket, and that discounts,
 price changes and returns carry an admin approval for that shift.
 
 **Receipt numbers** look like `261102-01-0042`: date, register number and the
-day's sequence on that register. The receipt prints it with a Code 128 barcode,
+day's sequence on that register (kept on that computer). The receipt prints it with a Code 128 barcode,
 so scanning a receipt finds it in the back office or in a return.
 
 **Without internet** the register keeps selling: tickets queue on the computer
 and are sent when the connection comes back (the status pill in the top bar
 shows how many are pending), the PIN unlocks against a local hash (never the
-PIN itself), and the shift can be closed. Opening a shift, admin approvals and
-signing in need the internet.
+PIN itself), and the shift can be closed. The register does not sign anyone out
+while something is still unsent: after a close without internet it shows
+"Enviando…" on the start screen until everything reaches the server, then is
+ready for the next person. (Firestore keeps each person's queue apart: signing
+out would leave those tickets on that computer until the same person signed in
+there again, and the shift would still look open.) Opening a shift, admin
+approvals and signing in need the internet.
 
 ### New product (unknown barcode)
 
