@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 
 describe('service worker', () => {
   const codigo = readFileSync('sw.js', 'utf8');
@@ -26,5 +29,23 @@ describe('service worker', () => {
   });
   it('lleva la marca de versión que sella el despliegue', () => {
     assert.match(codigo, /const VERSION = '__VERSION__'/);
+  });
+  it('al desplegar se sella la constante de la versión (no el comentario que también la nombra)', () => {
+    const carpeta = mkdtempSync(join(tmpdir(), 'sellar-sw-'));
+    try {
+      copyFileSync('sw.js', join(carpeta, 'sw.js'));
+      const correr = () => execFileSync(process.execPath, [resolve('herramientas/sellar-sw.mjs')], {
+        cwd: carpeta, env: { ...process.env, COMMIT_REF: '841b6bcf018c4b2a9d7e' }, encoding: 'utf8',
+      });
+      correr();
+      const sellado = readFileSync(join(carpeta, 'sw.js'), 'utf8');
+      assert.match(sellado, /^const VERSION = '841b6bcf018c';$/m);
+      assert.doesNotMatch(sellado, /^const VERSION = '__VERSION__';$/m);
+      // otra vez sobre el mismo archivo: no lo toca
+      assert.match(correr(), /ya estaba sellado/);
+      assert.equal(readFileSync(join(carpeta, 'sw.js'), 'utf8'), sellado);
+    } finally {
+      rmSync(carpeta, { recursive: true, force: true });
+    }
   });
 });
