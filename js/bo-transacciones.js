@@ -303,15 +303,19 @@ $('tabla-transacciones').addEventListener('keydown', (e) => {
 $('btn-exportar').addEventListener('click', () => {
   const lista = pintar();
   // Reporte para personas: encabezados y estados en el idioma elegido; números, fechas y códigos tal cual.
+  // Un ticket anulado no se cobró: su importe va en su propia columna, no en «total» (si no, sumar la
+  // columna «total» daría más ventas de las que hubo y el efectivo parecería faltar).
   const filas = [[t('fecha'), t('recibo'), t('estado'), t('caja'), t('asociado'), t('codigo'), t('articulos'), t('formas_de_pago'), t('marcas'),
-    t('subtotal'), t('descuentos'), t('impuesto'), t('total'), t('efectivo'), t('debito'), t('credito'), t('otro'), t('autorizo'), t('ticket_original')]];
+    t('subtotal'), t('descuentos'), t('impuesto'), t('total'), t('efectivo'), t('debito'), t('credito'), t('otro'), t('autorizo'), t('ticket_original'), t('importe_anulado')]];
   for (const tx of [...lista].reverse()) {
     const v = tx.venta;
+    const anulada = tx.estado === 'anulada';
     filas.push([
       fechaHora(tx.fecha), tx.folio ?? '', ESTADO[tx.estado][0], tx.cajaNombre, tx.cajeroNombre, tx.cajero, tx.articulos, tx.metodos === '—' ? '' : tx.metodos,
       tx.marcas.map(([, texto]) => texto).join('; '),
       v ? csvMonto(v.subtotalCentavos) : '', v ? csvMonto(v.descuentoLineasCentavos + v.descuentoTicketCentavos) : '', v ? csvMonto(v.impuestoCentavos) : '',
-      csvMonto(tx.total), ...METODOS_PAGO.map((m) => (v ? csvMonto(v.porMetodo?.[m] ?? 0) : '')), v?.autorizadoPor ?? '', v?.ventaOriginal ?? '',
+      anulada ? '' : csvMonto(tx.total), ...METODOS_PAGO.map((m) => (v ? csvMonto(v.porMetodo?.[m] ?? 0) : '')), v?.autorizadoPor ?? '', v?.ventaOriginal ?? '',
+      anulada ? csvMonto(tx.total) : '',
     ]);
   }
   descargarCSV(hasta !== desde ? t('transacciones-{desde}-a-{hasta}.csv', { desde, hasta }) : t('transacciones-{desde}.csv', { desde }), filas);

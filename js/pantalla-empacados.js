@@ -42,6 +42,8 @@ let empacados = new Map();
 let tiendas = [];
 let seleccionado = null; // id del producto cuyas etiquetas se imprimen
 let editando = null; // id del producto que se edita (null: uno nuevo)
+/** El producto y su ficha de empacado como estaban al abrir el editor: se guarda solo lo que cambió en el formulario. */
+let alAbrir = null;
 let impreso = null; // { id, nombre, precioCentavos, cantidad, fecha } esperando «¿salieron bien?»
 
 const tiendasActivas = () => tiendas.filter((tienda) => tienda.activo !== false);
@@ -238,6 +240,7 @@ function abrirEditor(id = null) {
   const producto = id ? catalogo.get(id) : null;
   const empacado = id ? empacados.get(id) : null;
   if (id && (!producto || !empacado)) return;
+  alAbrir = id ? { producto, empacado } : null;
   avisarEnDialogo('', '');
   $('empacado-titulo').textContent = producto ? t('Editar producto empacado') : t('Nuevo producto empacado');
   $('e-nombre').value = producto?.nombre ?? '';
@@ -318,7 +321,9 @@ async function crearNuevo(armado) {
 
 async function guardarCambios(armado) {
   const actual = catalogo.get(editando);
-  const cambios = cambiosEmpacado(actual, empacados.get(editando), armado);
+  // Contra lo que había al abrir, no contra lo de ahora: si otra persona cambió el precio (u otra
+  // cosa) mientras este editor estaba abierto, guardar no lo regresa a como estaba.
+  const cambios = cambiosEmpacado(alAbrir?.producto ?? actual, alAbrir?.empacado ?? empacados.get(editando), armado);
   if (Object.keys(cambios.cambiosProducto).length === 0 && !cambios.empacado) {
     dialogo.close();
     return;

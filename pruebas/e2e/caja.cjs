@@ -93,16 +93,17 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('queda asignada a Caja 1 y muestra la pantalla de acceso', (await page.textContent('#acceso-caja')) === 'Caja 1' && /El Águila Market/.test(await page.textContent('#acceso-tienda')));
   await page.screenshot({ path: `${c.SALIDA}/caja-acceso.png` });
 
-  // Zona horaria: con la de Ontario no hay aviso; con la del Pacífico, el acceso lo dice y el reloj se marca.
-  v.ok('con la hora de Ontario no hay aviso de zona horaria', await page.isHidden('#acceso-zona') && (await page.getAttribute('#barra-reloj', 'data-zona')) === null);
+  // Zona horaria: con la de la tienda no hay aviso; con la del Pacífico, el acceso lo dice y el reloj se marca.
+  v.ok('con la hora de la tienda no hay aviso de zona horaria', await page.isHidden('#acceso-zona') && (await page.getAttribute('#barra-reloj', 'data-zona')) === null);
+  const avisoPacifico = await c.avisoZonaEsperado('America/Los_Angeles');
   const cdpZona = await page.context().newCDPSession(page);
   await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
   await page.reload();
   await page.waitForSelector('#acceso-zona:not([hidden])');
-  v.ok('con la hora del Pacífico, el acceso avisa que va 3 h atrás y cómo corregirlo',
-    /America\/Los_Angeles\): va 3 h atrás\. Los recibos, los cortes y los reportes salen con esa hora\. Cambia la zona horaria de la computadora a la hora del Este \(Toronto\)/.test(await page.textContent('#acceso-zona')),
-    await page.textContent('#acceso-zona'));
-  v.ok('y el reloj de la barra queda marcado con el aviso', (await page.getAttribute('#barra-reloj', 'data-zona')) === 'distinta' && /3 h atrás/.test(await page.getAttribute('#barra-reloj', 'title') ?? ''));
+  v.ok('con la hora del Pacífico, el acceso dice cuánto va la computadora y cómo corregirlo',
+    (await page.textContent('#acceso-zona')) === avisoPacifico && c.avisoPacificoBienFormado(avisoPacifico),
+    `${await page.textContent('#acceso-zona')} (zona de las pruebas: ${c.ZONA_TIENDA_E2E})`);
+  v.ok('y el reloj de la barra queda marcado con el aviso', (await page.getAttribute('#barra-reloj', 'data-zona')) === 'distinta' && (await page.getAttribute('#barra-reloj', 'title')) === avisoPacifico);
   await page.screenshot({ path: `${c.SALIDA}/caja-acceso-zona.png` });
   await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: '' }); // vuelve a la del equipo (TZ de dentro.sh)
   await page.reload();

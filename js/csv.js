@@ -254,7 +254,10 @@ export function planificarImportacion(archivo, catalogo, correo) {
 
   const porUPC = new Map();
   for (const p of catalogo.values()) if (p.upc) porUPC.set(p.upc, p);
+  const porPLU = new Map(); // PLU → productos (puede haber repetidos de antes)
+  for (const p of catalogo.values()) if (p.plu) porPLU.set(p.plu, [...(porPLU.get(p.plu) ?? []), p]);
   const upcsEnArchivo = new Map();
+  const plusEnArchivo = new Map();
   const productosEnArchivo = new Map(); // id del producto → línea donde ya apareció
 
   archivo.filas.forEach((fila, i) => {
@@ -281,6 +284,14 @@ export function planificarImportacion(archivo, catalogo, correo) {
         upcsEnArchivo.set(celdas.upc, linea);
         const dueno = porUPC.get(celdas.upc);
         if (dueno && actual && dueno.id !== actual.id) throw new Error(t('el UPC {upc} ya pertenece a otro producto («{nombre}»)', { upc: celdas.upc, nombre: dueno.nombre }));
+      }
+      // Un PLU de dos productos hace que la caja cobre uno de los dos al teclearlo: no se asigna uno que ya
+      // tiene otro producto (si el producto ya lo tenía, se deja: así no se traba la actualización).
+      if (celdas.plu) {
+        if (plusEnArchivo.has(celdas.plu)) throw new Error(t('el PLU {plu} aparece más de una vez en el archivo (línea {linea})', { plu: celdas.plu, linea: plusEnArchivo.get(celdas.plu) }));
+        plusEnArchivo.set(celdas.plu, linea);
+        const otro = (porPLU.get(celdas.plu) ?? []).find((p) => p.id !== actual?.id);
+        if (otro && actual?.plu !== celdas.plu) throw new Error(t('el PLU {plu} ya pertenece a otro producto («{nombre}»)', { plu: celdas.plu, nombre: otro.nombre }));
       }
 
       const base = actual ? { ...actual } : { ...VALORES_NUEVO };

@@ -65,6 +65,12 @@ export async function buscarPorUPC(upc) {
   return resultado.docs.map(conId);
 }
 
+/** Productos con ese PLU (para no repetirlo: la caja cobraría uno de los dos al teclearlo). */
+export async function buscarPorPLU(plu) {
+  const resultado = await getDocs(query(productos(), where('plu', '==', String(plu)), limit(2)));
+  return resultado.docs.map(conId);
+}
+
 /**
  * Búsqueda en Firestore con array-contains sobre tokensBusqueda (el término
  * más largo); el resto de términos se filtra aquí. Es la vía cuando el
@@ -128,7 +134,8 @@ export function prepararParche(actual, cambios, correo, marca) {
   const usuario = String(correo).toLowerCase();
   const parche = { ...cambios, actualizadoEn: marca, actualizadoPor: usuario };
   if ('nombre' in cambios || 'marca' in cambios) {
-    parche.tokensBusqueda = tokensBusqueda(cambios.nombre ?? actual.nombre, cambios.marca ?? actual.marca);
+    // Con `in`, no con ??: una marca borrada (null) no debe dejar sus palabras en la búsqueda.
+    parche.tokensBusqueda = tokensBusqueda('nombre' in cambios ? cambios.nombre : actual.nombre, 'marca' in cambios ? cambios.marca : actual.marca);
   }
   const cambioPrecio = 'precioCentavos' in cambios && cambios.precioCentavos !== actual.precioCentavos;
   const historial = cambioPrecio

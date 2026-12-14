@@ -130,6 +130,29 @@ describe('planificarImportacion', () => {
     assert.equal(plan.crear.length, 1);
     assert.equal(plan.sinCambios, 1);
   });
+  it('un PLU no se repite: ni dos veces en el archivo ni el de otro producto (el que ya tenía, se deja)', () => {
+    const conPlu = new Map([
+      ['p1', producto({ plu: '4011' })],
+      ['p2', producto({ id: 'p2', upc: '036000291452', nombre: 'MANGO', plu: '4959' })],
+      ['p3', producto({ id: 'p3', upc: '049000006346', nombre: 'COCA', plu: '4959' })], // repetido de antes
+    ]);
+    const plan = planificarImportacion(archivo(
+      ['id', 'plu', 'precioCentavos'],
+      [
+        ['p2', '4959', '249'], // repetido de antes, pero ya era suyo: no se traba
+        ['p3', '4011', '199'], // el de otro producto (p1)
+      ],
+    ), conPlu, 'ana@aguila.test');
+    assert.deepEqual(plan.actualizar.map((a) => [a.actual.id, a.cambios]), [['p2', { precioCentavos: 249 }]]);
+    assert.deepEqual(plan.errores.map((e) => e.linea), [3]);
+    assert.match(plan.errores[0].mensaje, /el PLU 4011 ya pertenece a otro producto \(«CLASICO»\)/);
+    const plan2 = planificarImportacion(archivo(['upc', 'plu', 'nombre', 'precioCentavos', 'claseFiscal'], [
+      ['028400064057', '4225', 'UNO', '100', 'tasaCero'],
+      ['012000001291', '4225', 'DOS', '100', 'tasaCero'],
+    ]), conPlu, 'ana@aguila.test');
+    assert.equal(plan2.crear.length, 1);
+    assert.match(plan2.errores[0].mensaje, /el PLU 4225 aparece más de una vez en el archivo \(línea 2\)/);
+  });
   it('para crear hace falta nombre, precioCentavos y claseFiscal; avisa de columnas ignoradas', () => {
     const plan = planificarImportacion(archivo(['upc', 'nombre', 'precioCentavos', 'existencias', 'color'], [['049000006346', 'COCA', '199', '5', 'roja']]), catalogo, 'ana@aguila.test');
     assert.equal(plan.errores.length, 1);

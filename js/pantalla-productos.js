@@ -812,6 +812,17 @@ async function upcDuplicado(upc) {
   }
 }
 
+/**
+ * Otro producto con ese PLU (del catálogo cargado). Un PLU de dos productos hace que la caja cobre
+ * uno de los dos al teclearlo. Solo cuenta si el PLU es nuevo o cambió: los repetidos de antes no
+ * traban la edición de lo demás.
+ */
+function pluDuplicado(plu) {
+  if (!plu || plu === estado.actual?.plu) return null;
+  const idActual = estado.actual?.id ?? null;
+  return [...catalogo.values()].find((p) => p.plu === plu && p.id !== idActual) ?? null;
+}
+
 function vigilarRechazo(promesa, nombre, cambioPrecio = false) {
   promesa.catch((error) => {
     const detalle = error?.code === 'permission-denied' && cambioPrecio
@@ -851,6 +862,15 @@ async function solicitarAlta() {
       mostrarAvisoEditor(textoAltaPendiente(datos.upc, pendiente));
       return;
     }
+  }
+  const pluRepetido = pluDuplicado(datos.plu);
+  if (pluRepetido) {
+    const valores = { plu: datos.plu, nombre: nombreCompleto(pluRepetido) };
+    mostrarAvisoEditor(pluRepetido.activo
+      ? t('El PLU {plu} ya pertenece a «{nombre}».', valores)
+      : t('El PLU {plu} ya pertenece a «{nombre}» (inactivo: pide a un administrador que lo reactive).', valores));
+    $('f-plu').focus();
+    return;
   }
   estado.guardando = true;
   btnGuardar.disabled = true;
@@ -905,6 +925,15 @@ async function guardar() {
       ? t('El UPC {upc} ya pertenece a «{nombre}».', valores)
       : t('El UPC {upc} ya pertenece a «{nombre}» (inactivo: reactívalo en lugar de crear otro).', valores));
     $('f-upc').focus();
+    return;
+  }
+  const pluRepetido = pluDuplicado(preparado.plu);
+  if (pluRepetido) {
+    const valores = { plu: preparado.plu, nombre: nombreCompleto(pluRepetido) };
+    mostrarAvisoEditor(pluRepetido.activo
+      ? t('El PLU {plu} ya pertenece a «{nombre}».', valores)
+      : t('El PLU {plu} ya pertenece a «{nombre}» (inactivo: reactívalo en lugar de crear otro).', valores));
+    $('f-plu').focus();
     return;
   }
 

@@ -619,9 +619,13 @@ async function turnoCerradoFuera() {
     dialogo.remove();
   }
   estado.bloqueada = false;
+  // Lo que aún no llegaba al servidor al cerrarse el turno no entra en su corte: que el admin lo revise.
+  const sinEnviar = estado.pendientes;
   await informar({
     titulo: tx('Tu turno fue cerrado'),
-    texto: tx('Un administrador cerró tu turno en esta caja. Las ventas que hiciste quedaron registradas en su corte.'),
+    texto: sinEnviar > 0
+      ? tx('Un administrador cerró tu turno en esta caja. Quedaban {n} venta(s) por enviar al servidor: avisa al administrador para que revise el corte con «Verificar contra las ventas» (Turnos).', { n: sinEnviar })
+      : tx('Un administrador cerró tu turno en esta caja. Las ventas que hiciste quedaron registradas en su corte.'),
     nota: tx('Para seguir vendiendo, entra de nuevo y abre un turno nuevo.'),
   });
   await salir({ turnoCerrado: true });

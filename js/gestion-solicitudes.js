@@ -14,7 +14,7 @@ import { t } from './idioma.js';
 import { h } from './dom.js';
 import { chip, mostrarMensaje, fechaCorta, hora } from './bo.js';
 import { observarTodas, aprobarAlta, aprobarBaja, rechazar, altasMismoCodigo } from './solicitudes.js';
-import { obtenerProducto, buscarPorUPC, observarTiendas, esperarConfirmacion } from './productos.js';
+import { obtenerProducto, buscarPorUPC, buscarPorPLU, observarTiendas, esperarConfirmacion } from './productos.js';
 import { centavosDesdeTexto, formatearPrecio, indicadorFiscal } from './precios.js';
 import { precioPorLibra } from './ticket.js';
 import { cargarNombres, nombreDeUsuario } from './personal.js';
@@ -111,9 +111,9 @@ function tarjetaAlta(solicitud) {
       agregar,
       h('button', { class: 'boton boton--secundario', type: 'button', text: t('Rechazar'), onclick: () => pedirRechazo(solicitud, tarjeta) })));
 
-  const marcarDuplicado = (otro) => {
+  const marcarDuplicado = (otro, codigo = p.upc) => {
     duplicado.hidden = false;
-    const valores = { nombre: [otro.marca, otro.nombre, otro.presentacion].filter(Boolean).join(' '), codigo: p.upc };
+    const valores = { nombre: [otro.marca, otro.nombre, otro.presentacion].filter(Boolean).join(' '), codigo };
     duplicado.textContent = otro.activo
       ? t('Ya existe «{nombre}» con el código {codigo}. Rechaza esta solicitud o cambia el código del producto existente.', valores)
       : t('Ya existe «{nombre}» con el código {codigo} (inactivo). Rechaza esta solicitud o cambia el código del producto existente.', valores);
@@ -124,6 +124,12 @@ function tarjetaAlta(solicitud) {
       if (encontrados.length > 0) marcarDuplicado(encontrados[0]);
     }).catch(() => {});
   }
+  // Un PLU de dos productos hace que la caja cobre uno de los dos al teclearlo.
+  if (p.plu) {
+    buscarPorPLU(p.plu).then((encontrados) => {
+      if (encontrados.length > 0 && duplicado.hidden) marcarDuplicado(encontrados[0], `PLU ${p.plu}`);
+    }).catch(() => {});
+  }
 
   agregar.addEventListener('click', () => conBloqueo(solicitud, tarjeta, async () => {
     if (!duplicado.hidden) throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
@@ -132,6 +138,13 @@ function tarjetaAlta(solicitud) {
       const encontrados = await buscarPorUPC(p.upc).catch(() => []);
       if (encontrados.length > 0) {
         marcarDuplicado(encontrados[0]);
+        throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
+      }
+    }
+    if (p.plu) {
+      const encontrados = await buscarPorPLU(p.plu).catch(() => []);
+      if (encontrados.length > 0) {
+        marcarDuplicado(encontrados[0], `PLU ${p.plu}`);
         throw Object.assign(new Error(duplicado.textContent), { campo: agregar });
       }
     }

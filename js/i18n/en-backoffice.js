@@ -164,6 +164,7 @@ export const BACKOFFICE = Object.freeze({
   otro: 'other',
   autorizo: 'approved_by',
   ticket_original: 'original_receipt',
+  importe_anulado: 'voided_amount',
   'transacciones-{desde}.csv': 'transactions-{desde}.csv',
   'transacciones-{desde}-a-{hasta}.csv': 'transactions-{desde}-to-{hasta}.csv',
 
@@ -231,6 +232,8 @@ export const BACKOFFICE = Object.freeze({
   'Efectivo contado en el cajón ($)': 'Cash counted in the drawer ($)',
   'Opcional, ej. 154.50': 'Optional, e.g. 154.50',
   'Cerrado desde el back office': 'Closed from the back office',
+  'Sin conexión con el servidor: para cerrar el turno hacen falta sus últimas ventas y movimientos. Intenta de nuevo cuando haya internet.': 'No connection to the server: closing the shift needs its latest sales and cash movements. Try again when you are online.',
+  'Este turno ya se cerró.': 'This shift is already closed.',
   'Sin conexión con el servidor: el cierre se enviará al volver la red.': 'No connection to the server: the close will be sent when the network is back.',
   'No se pudo cerrar: {error}': 'Could not close the shift: {error}',
   // CSV de horas (reporte para personas)

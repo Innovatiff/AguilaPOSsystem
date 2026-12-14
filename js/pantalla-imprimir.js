@@ -360,7 +360,17 @@ function pedirConfirmacion() {
 
 async function confirmarImpresion() {
   if (modo !== 'confirmar' || !impresion) return;
-  const items = impresion.filter((i) => hoja.querySelector(`.etiqueta[data-id="${i.producto.id}"]`)).map((i) => ({ id: i.producto.id, precioCentavos: i.producto.precioCentavos }));
+  const impresos = impresion.filter((i) => hoja.querySelector(`.etiqueta[data-id="${i.producto.id}"]`)).map((i) => ({ id: i.producto.id, precioCentavos: i.producto.precioCentavos }));
+  // Si un administrador cambió el precio (o desactivó el producto) después de imprimir, esa etiqueta ya
+  // salió vieja: se deja pendiente de reimprimir. Además, las reglas rechazarían todo el lote por ella.
+  const items = impresos.filter((i) => {
+    const vivo = catalogo.get(i.id);
+    return !vivo || (vivo.activo === true && vivo.precioCentavos === i.precioCentavos);
+  });
+  const viejas = impresos.length - items.length;
+  const notaViejas = viejas === 0 ? '' : ` ${viejas === 1
+    ? t('{n} etiqueta ya no tiene el precio actual (cambió al imprimir): queda pendiente de reimprimir.', { n: viejas })
+    : t('{n} etiquetas ya no tienen el precio actual (cambió al imprimir): quedan pendientes de reimprimir.', { n: viejas })}`;
   $('btn-confirmar').disabled = true;
   try {
     const { promesa, cantidad, fecha } = marcarImpresos(items, personal.usuario);
@@ -369,11 +379,11 @@ async function confirmarImpresion() {
     if (resultado === 'pendiente') promesa.catch((error) => avisar(t('No se pudo registrar la impresión: {error}', { error: mensajeError(error) }), 'error', 0));
     const n = cantidad;
     avisar(
-      resultado === 'confirmado'
+      (resultado === 'confirmado'
         ? (n === 1 ? t('{n} producto marcado como impreso ({fecha}).', { n, fecha }) : t('{n} productos marcados como impresos ({fecha}).', { n, fecha }))
-        : (n === 1 ? t('{n} producto marcado en este equipo; se enviará al recuperar la señal.', { n }) : t('{n} productos marcados en este equipo; se enviará al recuperar la señal.', { n })),
-      resultado === 'confirmado' ? 'ok' : 'info',
-      6000,
+        : (n === 1 ? t('{n} producto marcado en este equipo; se enviará al recuperar la señal.', { n }) : t('{n} productos marcados en este equipo; se enviará al recuperar la señal.', { n }))) + notaViejas,
+      viejas > 0 ? 'error' : resultado === 'confirmado' ? 'ok' : 'info',
+      viejas > 0 ? 0 : 6000,
     );
     for (const i of impresion) {
       seleccion.delete(i.clave);

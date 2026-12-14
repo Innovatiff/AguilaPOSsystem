@@ -166,9 +166,9 @@ export function productosDeTienda(productos, tiendaId) {
   return { total: productos.length, enTienda, faltan };
 }
 
-/** ¿El texto parece un código de barras tecleado por el escáner? */
+/** ¿El texto parece un código de barras tecleado por el escáner? (UPC-A, EAN-13 o UPC-E de 8 dígitos) */
 export function pareceUPC(texto) {
-  return /^\d{11,13}$/.test(String(texto ?? '').trim());
+  return /^(\d{11,13}|[01]\d{7})$/.test(String(texto ?? '').trim());
 }
 
 export function esFechaISO(valor) {

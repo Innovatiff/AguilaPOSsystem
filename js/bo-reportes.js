@@ -215,20 +215,29 @@ function pintar() {
     dato(t('Turnos cerrados por un admin'), String(cerrados.filter((tu) => tu.cierreForzado).length)));
 }
 
+/** Cada carga lleva su número: si mientras tanto se pidió otro periodo, la respuesta vieja se descarta. */
+let cargaActual = 0;
+
 async function cargar() {
+  const estaCarga = ++cargaActual;
   for (const boton of document.querySelectorAll('[data-periodo]')) boton.setAttribute('aria-pressed', String(periodoDe(boton.dataset.periodo).join() === [desde, hasta].join()));
   const url = new URL(window.location.href);
   url.searchParams.set('desde', desde);
   url.searchParams.set('hasta', hasta);
   window.history.replaceState(null, '', url);
   document.querySelector('.paneles').classList.add('cargando-datos');
+  let leidos;
+  let fallo = null;
   try {
-    turnos = await leerTurnosEntre(inicioDia(desde), inicioDia(sumarDias(hasta, 1)));
-    mostrarMensaje($('mensaje'), '', '');
+    leidos = await leerTurnosEntre(inicioDia(desde), inicioDia(sumarDias(hasta, 1)));
   } catch (error) {
-    turnos = [];
-    mostrarMensaje($('mensaje'), 'error', t('No se pudieron cargar los turnos: {error}', { error: mensajeError(error) }));
+    leidos = [];
+    fallo = error;
   }
+  if (estaCarga !== cargaActual) return; // ya se pidió otro periodo: estos números no son los de la pantalla
+  turnos = leidos;
+  if (fallo) mostrarMensaje($('mensaje'), 'error', t('No se pudieron cargar los turnos: {error}', { error: mensajeError(fallo) }));
+  else mostrarMensaje($('mensaje'), '', '');
   document.querySelector('.paneles').classList.remove('cargando-datos');
   llenarSelect($('f-tienda'), tiendas.map((tienda) => [tienda.id, tienda.nombre]), t('Todas'));
   llenarSelect($('f-caja'), [...new Map(turnos.map((tu) => [tu.caja, tu.cajaNombre]))].sort((a, b) => a[1].localeCompare(b[1], 'es', { numeric: true })), t('Todas'));

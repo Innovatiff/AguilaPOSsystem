@@ -11,6 +11,7 @@ import {
   getDoc,
   getDocs,
   getDocFromServer,
+  getDocsFromServer,
   setDoc,
   updateDoc,
   collection,
@@ -254,11 +255,14 @@ export async function buscarVentasPorFolio(folio) {
 }
 
 /** Ventas y movimientos de un turno leídos del servidor (back office, cierres forzados). */
-export async function leerTurnoCompleto(turnoId) {
+export async function leerTurnoCompleto(turnoId, { servidor = false } = {}) {
+  // `servidor`: lo último del servidor, nunca la caché (falla sin conexión). Para cerrar un turno ajeno.
+  const leerDoc = servidor ? getDocFromServer : getDoc;
+  const leerDocs = servidor ? getDocsFromServer : getDocs;
   const [turno, ventas, movimientos] = await Promise.all([
-    getDoc(doc(db, 'turnos', turnoId)),
-    getDocs(query(collection(db, 'ventas'), where('turno', '==', turnoId))),
-    getDocs(query(collection(db, 'movimientosCaja'), where('turno', '==', turnoId))),
+    leerDoc(doc(db, 'turnos', turnoId)),
+    leerDocs(query(collection(db, 'ventas'), where('turno', '==', turnoId))),
+    leerDocs(query(collection(db, 'movimientosCaja'), where('turno', '==', turnoId))),
   ]);
   return { turno: turno.exists() ? conId(turno) : null, ventas: ventas.docs.map(conId), movimientos: movimientos.docs.map(conId) };
 }

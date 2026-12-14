@@ -129,6 +129,7 @@ export const CAJA = Object.freeze({
   'el catálogo': 'the catalog',
   'Tu turno fue cerrado': 'Your Shift Was Closed',
   'Un administrador cerró tu turno en esta caja. Las ventas que hiciste quedaron registradas en su corte.': 'An administrator closed your shift on this register. Your sales were recorded in its Z report.',
+  'Un administrador cerró tu turno en esta caja. Quedaban {n} venta(s) por enviar al servidor: avisa al administrador para que revise el corte con «Verificar contra las ventas» (Turnos).': 'An administrator closed your shift on this register. {n} sale(s) had not reached the server yet: tell the administrator to check the Z report with “Verify against sales” (Shifts).',
   'Para seguir vendiendo, entra de nuevo y abre un turno nuevo.': 'To keep selling, sign in again and open a new shift.',
 
   // ticket, línea de entrada y botones de la pantalla de venta

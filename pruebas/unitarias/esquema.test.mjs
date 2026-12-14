@@ -41,6 +41,10 @@ describe('pareceUPC', () => {
     assert.equal(pareceUPC('633148100013'), true);
     assert.equal(pareceUPC('0633148100013'), true);
     assert.equal(pareceUPC('tajin'), false);
+    assert.equal(pareceUPC('04252614'), true); // UPC-E de los artículos chicos
+    assert.equal(pareceUPC('4011'), false); // un PLU
+    assert.equal(pareceUPC('94011'), false);
+    assert.equal(pareceUPC('52614'), false);
   });
 });
 

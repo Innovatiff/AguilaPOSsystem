@@ -160,20 +160,29 @@ function pintarPeriodo() {
   }));
 }
 
+/** Cada carga lleva su número: si mientras tanto se pidió otro periodo, la respuesta vieja se descarta. */
+let cargaActual = 0;
+
 async function cargarPeriodo() {
+  const estaCarga = ++cargaActual;
   for (const boton of document.querySelectorAll('[data-periodo]')) boton.setAttribute('aria-pressed', String(periodoDe(boton.dataset.periodo).join() === [desde, hasta].join()));
   const url = new URL(window.location.href);
   url.searchParams.set('desde', desde);
   url.searchParams.set('hasta', hasta);
   url.searchParams.delete('turno');
   window.history.replaceState(null, '', url);
+  let leidos;
+  let fallo = null;
   try {
-    turnos = await leerTurnosEntre(inicioDia(desde), inicioDia(sumarDias(hasta, 1)));
-    mostrarMensaje($('mensaje'), '', '');
+    leidos = await leerTurnosEntre(inicioDia(desde), inicioDia(sumarDias(hasta, 1)));
   } catch (error) {
-    turnos = [];
-    mostrarMensaje($('mensaje'), 'error', t('No se pudieron cargar los turnos: {error}', { error: mensajeError(error) }));
+    leidos = [];
+    fallo = error;
   }
+  if (estaCarga !== cargaActual) return; // ya se pidió otro periodo: estos números no son los de la pantalla
+  turnos = leidos;
+  if (fallo) mostrarMensaje($('mensaje'), 'error', t('No se pudieron cargar los turnos: {error}', { error: mensajeError(fallo) }));
+  else mostrarMensaje($('mensaje'), '', '');
   pintarPeriodo();
 }
 
@@ -305,7 +314,7 @@ async function abrirDetalle(id) {
     }
   });
   botonCerrarTurno?.addEventListener('click', async () => {
-    const cerrado = await cerrarComoAdmin(turno, ventas, movimientos);
+    const cerrado = await cerrarComoAdmin(turno);
     if (cerrado) {
       dialogo.close();
       await cargarPeriodo();
@@ -317,8 +326,13 @@ async function abrirDetalle(id) {
   dialogo.showModal();
 }
 
-/** Cierra desde el back office un turno que quedó abierto (la cajera se fue sin cerrar). */
-function cerrarComoAdmin(turno, ventas, movimientos) {
+/**
+ * Cierra desde el back office un turno que quedó abierto (la cajera se fue sin cerrar). El corte
+ * se calcula con lo que el servidor tiene al confirmar, no con lo que se leyó al abrir la ficha:
+ * mientras se cuenta el cajón la caja pudo vender o hacer un retiro, y el esperado (y con él la
+ * diferencia) saldría mal. Sin conexión no se cierra.
+ */
+function cerrarComoAdmin(turno) {
   return new Promise((resolver) => {
     const contado = h('input', { id: 'cierre-contado', inputmode: 'decimal', autocomplete: 'off', placeholder: t('Opcional, ej. 154.50') });
     // Nota propuesta, editable: se guarda tal como queda (en el idioma de quien cierra), como una nota escrita a mano.
@@ -348,10 +362,17 @@ function cerrarComoAdmin(turno, ventas, movimientos) {
         return;
       }
       confirmar.disabled = true;
-      const resumen = resumirTurno({ turno, ventas, movimientos, departamentos: config.departamentos, hasta: Date.now() });
-      const diferencia = contadoCentavos === null ? null : contadoCentavos - resumen.efectivo.esperadoCentavos;
       try {
-        const promesa = cerrarTurno({ turno, resumen, contadoCentavos, conteo: null, diferenciaCentavos: diferencia, nota: nota.value.trim() || null, quien: personal.usuario });
+        let actual;
+        try {
+          actual = await leerTurnoCompleto(turno.id, { servidor: true });
+        } catch {
+          throw new Error(t('Sin conexión con el servidor: para cerrar el turno hacen falta sus últimas ventas y movimientos. Intenta de nuevo cuando haya internet.'));
+        }
+        if (actual.turno?.estado !== 'abierto') throw new Error(t('Este turno ya se cerró.'));
+        const resumen = resumirTurno({ turno: actual.turno, ventas: actual.ventas, movimientos: actual.movimientos, departamentos: config.departamentos, hasta: Date.now() });
+        const diferencia = contadoCentavos === null ? null : contadoCentavos - resumen.efectivo.esperadoCentavos;
+        const promesa = cerrarTurno({ turno: actual.turno, resumen, contadoCentavos, conteo: null, diferenciaCentavos: diferencia, nota: nota.value.trim() || null, quien: personal.usuario });
         promesa.catch(() => {});
         const estado = await esperarConfirmacion(promesa, 10000);
         if (estado === 'pendiente') throw new Error(t('Sin conexión con el servidor: el cierre se enviará al volver la red.'));

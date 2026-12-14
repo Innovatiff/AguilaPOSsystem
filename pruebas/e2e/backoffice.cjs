@@ -192,16 +192,17 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   v.ok('la reimpresión sale marcada como copia', /COPIA/.test(await ultimaImpresion()));
   await page.click('dialog.editor--ticket [data-cerrar]');
 
-  // Zona horaria: con la de Ontario no hay aviso; con la del Pacífico, cada página lo dice arriba.
-  v.ok('con la hora de Ontario el back office no avisa de zona horaria', (await page.$('#aviso-zona')) === null);
+  // Zona horaria: con la de la tienda no hay aviso; con la del Pacífico, cada página lo dice arriba.
+  v.ok('con la hora de la tienda el back office no avisa de zona horaria', (await page.$('#aviso-zona')) === null);
+  const avisoPacifico = await c.avisoZonaEsperado('America/Los_Angeles');
   const cdpZona = await page.context().newCDPSession(page);
   await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
   await page.goto(`${c.BASE}/turnos.html`);
   await page.waitForSelector('#aviso-zona');
-  v.ok('con la hora del Pacífico, el back office avisa arriba que va 3 h atrás',
-    /\(America\/Los_Angeles\): va 3 h atrás\. Los recibos, los cortes y los reportes salen con esa hora\./.test(await page.textContent('#aviso-zona'))
+  v.ok('con la hora del Pacífico, el back office lo avisa arriba de la página',
+    (await page.textContent('#aviso-zona')) === avisoPacifico && c.avisoPacificoBienFormado(avisoPacifico)
       && await page.evaluate(() => document.getElementById('contenido').firstElementChild?.id === 'aviso-zona'),
-    await page.textContent('#aviso-zona'));
+    `${await page.textContent('#aviso-zona')} (zona de las pruebas: ${c.ZONA_TIENDA_E2E})`);
   await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: '' }); // vuelve a la del equipo (TZ de dentro.sh)
   await cdpZona.detach();
 
@@ -216,6 +217,15 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   const primera = await page.$$eval('#tabla-transacciones tbody tr:first-child td', (celdas) => celdas.map((td) => td.textContent.trim()));
   v.ok('cada fila: recibo, cuándo («mié, 4 de nov 01:19 p.m.»), asociado, caja, artículos, formas de pago, marcas, estado y total',
     /^(\d{6}-0[12]-\d{4}|Sin recibo)/.test(primera[0]) && /^(dom|lun|mar|mié|jue|vie|sáb), \d{1,2} de [a-z]+ \d\d:\d\d [ap]\.m\.$/.test(primera[1]) && /^-?\$[\d,]+\.\d\d$/.test(primera[8]), primera.join(' | '));
+  // El CSV de hoy: el ticket anulado no suma en «total» (no se cobró); su importe va en «importe_anulado».
+  const [csvHoy] = await Promise.all([page.waitForEvent('download'), page.click('#btn-exportar')]);
+  const csvTx = (await import('../../js/csv.js')).deCSV(require('node:fs').readFileSync(await csvHoy.path(), 'utf8'));
+  const columna = (nombre) => csvTx.encabezados.indexOf(nombre);
+  const anuladaCsv = csvTx.filas.find((f) => f[columna('estado')] === 'Anulada');
+  const sumaTotalCsv = csvTx.filas.reduce((suma, f) => suma + Math.round(Number(f[columna('total')] || 0) * 100), 0);
+  v.ok('en el CSV, el ticket anulado no suma en «total»: su importe va en su propia columna',
+    csvTx.encabezados.at(-1) === 'importe_anulado' && anuladaCsv?.[columna('total')] === '' && anuladaCsv?.at(-1) === '11.28' && sumaTotalCsv === totalHoy,
+    JSON.stringify({ encabezados: csvTx.encabezados, anuladaCsv, sumaTotalCsv, totalHoy }));
   await page.selectOption('#f-caja', 'talbot-2');
   v.ok('el filtro por caja deja los de Caja 2', (await filasTx()).length === 2 && /2 de 8/.test(await page.textContent('#contador')), await page.textContent('#contador'));
   await page.selectOption('#f-caja', '');
@@ -344,11 +354,21 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   await page.click('dialog.editor--turno button:has-text("Cerrar este turno")');
   await page.waitForSelector('#cierre-contado');
   await page.fill('#cierre-contado', '180.00');
+  // Mientras el admin cuenta el cajón, la caja hace un retiro de $20.00: el corte debe contarlo
+  // (antes se calculaba con lo leído al abrir la ficha y salía un faltante de $20.00 que no existía).
+  await c.rest('PATCH', 'movimientosCaja/mov-retiro-mientras', c.campos({
+    turno: 'turno-hoy-maria', caja: 'talbot-1', tienda: 'talbot', cajero: MARIA.codigo, cajeroNombre: MARIA.nombre,
+    tipo: 'retiro', importeCentavos: 2000, motivo: null, fecha: new Date(Date.now() - 1000), registradoEn: new Date(),
+  }));
   await page.click('dialog.editor--angosto button[type="submit"]');
   await page.waitForFunction(() => /Cerrado por admin/.test(document.querySelector('dialog.editor--turno[open] h2')?.textContent ?? ''), null, { timeout: 20000 });
   const cerrado = await c.leerDoc('turnos/turno-hoy-maria');
   const cajaLibre = await c.leerDoc('cajas/talbot-1');
   v.ok('el admin cierra el turno abierto: queda cerrado a su nombre y la caja libre', cerrado.estado === 'cerrado' && cerrado.cierreForzado === true && cerrado.cerradoPor === c.ADMIN.correo && cerrado.efectivoContadoCentavos === 18000 && cerrado.resumen?.ventas === 5 && cajaLibre.turnoActual === null);
+  const esperadoMaria = 15000 + mariaHoy.ventas.reduce((suma, x) => suma + (x.porMetodo.efectivo ?? 0), 0) - 2000;
+  v.ok('el corte se calcula con lo último del servidor: cuenta el retiro hecho mientras se contaba',
+    cerrado.resumen?.efectivo?.retirosCentavos === 2000 && cerrado.resumen.efectivo.esperadoCentavos === esperadoMaria && cerrado.diferenciaCentavos === 18000 - esperadoMaria,
+    JSON.stringify({ efectivo: cerrado.resumen?.efectivo, diferencia: cerrado.diferenciaCentavos, esperadoMaria }));
   const corteForzado = await page.textContent('dialog.editor--turno[open] .recibo--vista');
   v.ok('su corte Z dice que se escribió solo el total, sin conteo por billetes y monedas',
     /Se escribió solo el total, sin contar billetes y monedas\./.test(corteForzado) && !/CONTEO POR BILLETES/.test(corteForzado), corteForzado.slice(corteForzado.indexOf('Contado'), corteForzado.indexOf('Contado') + 200));

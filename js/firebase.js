@@ -34,6 +34,7 @@ import {
   serverTimestamp,
   waitForPendingWrites,
   getDocFromServer,
+  getDocsFromServer,
   doc,
   getDoc,
   getDocs,
@@ -134,4 +135,5 @@ export {
   increment,
   waitForPendingWrites,
   getDocFromServer,
+  getDocsFromServer,
 };

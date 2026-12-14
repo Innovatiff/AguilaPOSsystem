@@ -21,13 +21,19 @@ const MAXIMO_FILAS_VISTA = 50;
 
 let catalogo = new Map();
 let catalogoListo = false;
+/** Ya llegó el catálogo del servidor (no solo la copia del equipo): sin eso, importar crearía duplicados. */
+let catalogoSincronizado = false;
 let plan = null;
+/** El archivo leído, para volver a planear contra el catálogo de ese momento antes de importar. */
+let leidoActual = null;
+let nombreActual = '';
 let importando = false;
 
 observarCatalogo(
   ({ catalogo: mapa, desdeCache, pendientes }) => {
     catalogo = mapa;
     catalogoListo = !desdeCache || mapa.size > 0;
+    if (!desdeCache) catalogoSincronizado = true;
     const origen = desdeCache ? (pendientes ? t('datos locales, con cambios por enviar') : t('datos locales')) : t('sincronizado');
     $('estado-catalogo').textContent = mapa.size === 1
       ? t('{n} producto · {origen}', { n: mapa.size, origen })
@@ -75,10 +81,19 @@ $('btn-plantilla').addEventListener('click', () => descargar('plantilla-catalogo
 archivo.addEventListener('change', async () => {
   const [seleccionado] = archivo.files;
   if (!seleccionado) return;
+  // Con el catálogo a medio cargar, una fila de un producto que ya existe se planea como «Crear»:
+  // la importación lo duplicaría (dos productos con el mismo código).
+  if (!catalogoSincronizado) {
+    avisar(t('El catálogo todavía no termina de cargar del servidor. Espera a que diga «sincronizado» y vuelve a elegir el archivo.'), 'error', 0);
+    archivo.value = '';
+    return;
+  }
   try {
     const texto = await seleccionado.text();
     const leido = deCSV(texto);
     plan = planificarImportacion(leido, catalogo, personal.usuario);
+    leidoActual = leido;
+    nombreActual = seleccionado.name;
     pintarPlan(seleccionado.name, leido);
   } catch (error) {
     avisar(t('No se pudo leer el archivo: {error}', { error: error.message }), 'error', 0);
@@ -142,8 +157,22 @@ $('btn-cancelar').addEventListener('click', () => {
   archivo.focus();
 });
 
+/** Lo que el plan haría, para saber si cambió: qué líneas se crean, cuáles actualizan qué producto y cómo. */
+const firmaPlan = (p) => JSON.stringify([p.crear.map((x) => x.linea), p.actualizar.map((x) => [x.linea, x.actual.id, x.cambios]), p.errores.map((x) => x.linea)]);
+
 btnImportar.addEventListener('click', async () => {
   if (!plan || importando) return;
+  // Se vuelve a planear con el catálogo de ahora: si otro equipo creó o cambió productos desde que se
+  // leyó el archivo, se muestra el plan nuevo en vez de importar el viejo.
+  if (leidoActual) {
+    const vigente = planificarImportacion(leidoActual, catalogo, personal.usuario);
+    if (firmaPlan(vigente) !== firmaPlan(plan)) {
+      plan = vigente;
+      pintarPlan(nombreActual, leidoActual);
+      avisar(t('El catálogo cambió desde que se leyó el archivo: revisa el plan nuevo y vuelve a importar.'), 'error', 0);
+      return;
+    }
+  }
   const total = plan.crear.length + plan.actualizar.length;
   if (total === 0) return;
   importando = true;

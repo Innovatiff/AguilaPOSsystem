@@ -306,7 +306,23 @@ function verificador(nombreEscenario) {
 
 const texto = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
+/** Zona de la tienda en estas pruebas (ver zona-pruebas.cjs; ejecutar.sh la pone en la copia del sitio). */
+const ZONA_TIENDA_E2E = process.env.ZONA_TIENDA_E2E || 'America/Toronto';
+
+/** El aviso de zona horaria que la caja y el back office dan en una computadora con la zona `zona`. */
+async function avisoZonaEsperado(zona) {
+  const zh = await import('../../js/zona-horaria.js');
+  return zh.avisoZona(zh.zonaDistinta({ zonaTienda: ZONA_TIENDA_E2E, zona, desfaseLocal: (f) => zh.desfaseZona(zona, f) }));
+}
+
+/** El aviso, con la forma que debe tener (cualquiera de las tres) y, con la zona de Toronto, las 3 h de verdad. */
+const FORMA_AVISO_ZONA = /^(La hora de esta computadora no es la de Ontario \(America\/Los_Angeles\): va [\d.]+ h (atrás|adelante)|La zona horaria de esta computadora \(America\/Los_Angeles\) no sigue el horario de verano de Ontario)\. Los recibos, los cortes y los reportes salen con esa hora\. Cambia la zona horaria de la computadora a la hora del Este \(Toronto\) y vuelve a abrir Chrome\.$/;
+function avisoPacificoBienFormado(texto) {
+  return FORMA_AVISO_ZONA.test(texto) && (ZONA_TIENDA_E2E !== 'America/Toronto' || texto.includes('(America/Los_Angeles): va 3 h atrás.'));
+}
+
 module.exports = {
+  ZONA_TIENDA_E2E, avisoZonaEsperado, avisoPacificoBienFormado,
   BASE, SALIDA, ADMIN, EMPLEADA, DOMINIO_CODIGOS, correoDeCodigo, CLAVE_CAJA, huellaNip, sembrarClaveCaja,
   rest, campos, leerDoc, leerColeccion, borrarTodo, crearCuentaAuth, entrarAuthREST,
   ficha, sembrarAdmin, sembrarEmpleadaCodigo, sembrarTiendas, producto, sembrarProducto, sembrarCatalogoDemo, tokens,
