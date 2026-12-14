@@ -149,6 +149,7 @@ const CASCARA = [
   'js/pwa.js',
   'js/upca.js',
   'js/verificador.js',
+  'js/zona-horaria.js',
   'vendor/firebase/12.19.0/firebase-app.js',
   'vendor/firebase/12.19.0/firebase-auth.js',
   'vendor/firebase/12.19.0/firebase-firestore.js',

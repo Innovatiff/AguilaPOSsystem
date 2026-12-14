@@ -194,4 +194,10 @@ export const COMUN = Object.freeze({
   '{articulos} artículo(s)': '{articulos} items',
   '{articulos} artículo(s)#1': '{articulos} item',
   'Ticket en espera cancelado al cerrar el turno': 'Held ticket cancelled at shift close',
+  // aviso de zona horaria (js/zona-horaria.js): en la caja y en el back office
+  desconocida: 'unknown',
+  'La hora de esta computadora no es la de Ontario ({zona}): va {horas} h atrás.': 'This computer is not on Ontario time ({zona}): it is {horas} h behind.',
+  'La hora de esta computadora no es la de Ontario ({zona}): va {horas} h adelante.': 'This computer is not on Ontario time ({zona}): it is {horas} h ahead.',
+  'La zona horaria de esta computadora ({zona}) no sigue el horario de verano de Ontario.': "This computer's time zone ({zona}) does not follow Ontario's daylight saving time.",
+  'Los recibos, los cortes y los reportes salen con esa hora. Cambia la zona horaria de la computadora a la hora del Este (Toronto) y vuelve a abrir Chrome.': "Receipts, shift reports and reports use that time. Set the computer's time zone to Eastern Time (Toronto) and reopen Chrome.",
 });
