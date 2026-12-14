@@ -88,6 +88,11 @@ describe('pantalla del cliente (js/pantalla-cliente.js)', () => {
     const conTarjeta = estadoCliente({ ...base, fase: 'cobro', ticket: t, calculo, cobro: { ...cobro, metodo: 'credito' } });
     assert.equal(conTarjeta.cobro.falta, '$6.28');
     assert.equal(conTarjeta.cobro.tarjeta, true);
+    // Sin forma de pago elegida todavía: ni «null» ni efectivo; lo que falta, exacto.
+    const sinElegir = estadoCliente({ ...base, fase: 'cobro', ticket: t, calculo, cobro: { ...cobro, metodo: null } });
+    assert.equal(sinElegir.cobro.metodo, null);
+    assert.equal(sinElegir.cobro.tarjeta, false);
+    assert.equal(sinElegir.cobro.falta, '$6.28');
     assert.equal(estadoCliente({ ...base, fase: 'cobro', ticket: t, calculo }).fase, 'venta');
   });
 

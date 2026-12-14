@@ -3,6 +3,8 @@
 # copia del sitio y ejecuta los escenarios pedidos (o todos).
 set -u
 cd "$(dirname "$0")/../.."
+# La tienda está en Ontario: Node y Chromium corren con su hora (si no, la caja avisa de la zona).
+export TZ=America/Toronto
 if curl -sf http://127.0.0.1:5500/ >/dev/null 2>&1; then
   echo "El puerto 5500 ya está ocupado: cierra ese servidor antes de correr las pruebas." >&2
   exit 1

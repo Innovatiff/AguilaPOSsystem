@@ -93,6 +93,23 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('queda asignada a Caja 1 y muestra la pantalla de acceso', (await page.textContent('#acceso-caja')) === 'Caja 1' && /El Águila Market/.test(await page.textContent('#acceso-tienda')));
   await page.screenshot({ path: `${c.SALIDA}/caja-acceso.png` });
 
+  // Zona horaria: con la de Ontario no hay aviso; con la del Pacífico, el acceso lo dice y el reloj se marca.
+  v.ok('con la hora de Ontario no hay aviso de zona horaria', await page.isHidden('#acceso-zona') && (await page.getAttribute('#barra-reloj', 'data-zona')) === null);
+  const cdpZona = await page.context().newCDPSession(page);
+  await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  await page.reload();
+  await page.waitForSelector('#acceso-zona:not([hidden])');
+  v.ok('con la hora del Pacífico, el acceso avisa que va 3 h atrás y cómo corregirlo',
+    /America\/Los_Angeles\): va 3 h atrás\. Los recibos, los cortes y los reportes salen con esa hora\. Cambia la zona horaria de la computadora a la hora del Este \(Toronto\)/.test(await page.textContent('#acceso-zona')),
+    await page.textContent('#acceso-zona'));
+  v.ok('y el reloj de la barra queda marcado con el aviso', (await page.getAttribute('#barra-reloj', 'data-zona')) === 'distinta' && /3 h atrás/.test(await page.getAttribute('#barra-reloj', 'title') ?? ''));
+  await page.screenshot({ path: `${c.SALIDA}/caja-acceso-zona.png` });
+  await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: '' }); // vuelve a la del equipo (TZ de dentro.sh)
+  await page.reload();
+  await page.waitForSelector('#pantalla-acceso:not([hidden])');
+  v.ok('con la hora corregida el aviso se va', await page.isHidden('#acceso-zona') && (await page.getAttribute('#barra-reloj', 'data-zona')) === null);
+  await cdpZona.detach();
+
   // ---- 2) abrir turno: solo el NIP
   v.ok('la pantalla de acceso pide solo el NIP', (await page.$$('#form-acceso input')).length === 1);
   await page.click('#teclado-acceso .tecla:has-text("1")');
@@ -245,12 +262,33 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await cliente.waitForFunction(() => document.getElementById('t-total').textContent === '$30.37', null, { timeout: 10000 });
   v.ok('y en la pantalla del cliente desaparece al momento', (await cliente.$$('#lineas .linea-cliente')).length === 4 && !/Carnicería/.test(await cliente.textContent('#lineas')));
 
-  // cobrar en efectivo con $50
+  // cobrar en efectivo con $50. La forma de pago no viene elegida: antes venía «Efectivo» y un
+  // Enter registraba como efectivo los cobros hechos con tarjeta (el corte salía con faltante).
   await page.keyboard.press('F10');
   await page.waitForSelector('dialog[open] .pago');
-  v.ok('el cobro muestra lo que falta en efectivo redondeado', /\$30\.35/.test(await abierto(page).textContent('.pago__cifra--falta')));
+  v.ok('el cobro abre sin forma de pago elegida, la pide y no ofrece billetes',
+    (await abierto(page).locator('.metodos [aria-pressed="true"]').count()) === 0 && (await abierto(page).locator('.metodos').getAttribute('data-elegir')) === 'true'
+      && await abierto(page).locator('.rapidos').isHidden()
+      && (await abierto(page).locator('.dlg__nota').textContent()) === 'Elige cómo paga el cliente: Efectivo (E), Débito (D), Crédito (C) u Otro (O).',
+    await abierto(page).locator('.dlg__nota').textContent());
   await cliente.waitForSelector('#cobro:not([hidden])', { timeout: 10000 });
-  v.ok('durante el cobro, el cliente ve lo pagado y lo que falta', (await cliente.textContent('#c-falta')) === '$30.35' && (await cliente.textContent('#c-pagado')) === '$0.00');
+  v.ok('mientras no se elige, el cliente ve lo que falta y ninguna forma de pago', (await cliente.textContent('#c-falta')) === '$30.37' && (await cliente.textContent('#c-indicacion')) === '',
+    `${await cliente.textContent('#c-falta')} · «${await cliente.textContent('#c-indicacion')}»`);
+  await page.keyboard.press('Enter');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('Enter sin forma de pago no registra nada: la pide y marca los botones',
+    (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Elige primero la forma de pago: Efectivo (E), Débito (D), Crédito (C) u Otro (O).'
+      && (await abierto(page).locator('.metodos').getAttribute('data-falta')) === 'true' && (await abierto(page).locator('.pago__lista li').count()) === 0);
+  await abierto(page).locator('.metodos [data-metodo="debito"]').click();
+  await page.keyboard.type('20');
+  await page.keyboard.press('e');
+  v.ok('cambiar de forma de pago borra el monto escrito para la otra', (await abierto(page).locator('#pago-monto').inputValue()) === '');
+  v.ok('con «E» (efectivo) se quita la marca y el cobro muestra lo que falta redondeado',
+    (await abierto(page).locator('.pago__cifra--falta strong').textContent()) === '$30.35' && (await abierto(page).locator('.metodos').getAttribute('data-falta')) === null
+      && (await abierto(page).locator('.metodos [data-metodo="efectivo"]').getAttribute('aria-pressed')) === 'true' && await abierto(page).locator('.mensaje-pos[role="alert"]').isHidden());
+  await cliente.waitForFunction(() => document.getElementById('c-falta').textContent === '$30.35', null, { timeout: 10000 });
+  v.ok('durante el cobro, el cliente ve lo pagado, lo que falta y la forma de pago', (await cliente.textContent('#c-falta')) === '$30.35' && (await cliente.textContent('#c-pagado')) === '$0.00'
+    && (await cliente.textContent('#c-indicacion')) === 'Forma de pago: Efectivo');
   await cliente.screenshot({ path: `${c.SALIDA}/cliente-cobro.png` });
   await page.screenshot({ path: `${c.SALIDA}/caja-cobro.png` });
   await abierto(page).locator('.rapidos button', { hasText: '$50.00' }).click();
@@ -299,15 +337,29 @@ const totalTicket = (page) => page.textContent('#tot-total');
   v.ok('autorizado: la línea lleva el descuento y el ticket quién autorizó', /Desc\. 10 %/.test(await page.textContent('#ticket-lineas')) && /Rosa/.test(await page.textContent('#ticket-autorizado')));
   // 4.99 − 0.50 = 4.49 → HST 0.58 → 5.07
   v.ok('el total refleja el descuento', (await totalTicket(page)) === '$5.07');
+  // Pago combinado: $2.00 con débito y el resto con crédito. Después de un pago parcial la
+  // forma de pago se vuelve a elegir: Enter no manda lo que falta a la anterior.
   await page.keyboard.press('F10');
   await page.waitForSelector('dialog[open] .pago');
   await page.keyboard.press('d');
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  await abierto(page).locator('.pago__lista li').first().waitFor();
+  v.ok('después de un pago parcial, la forma de pago se vuelve a elegir',
+    (await abierto(page).locator('.metodos [aria-pressed="true"]').count()) === 0 && /^Débito/.test(await abierto(page).locator('.pago__lista li').first().textContent())
+      && (await abierto(page).locator('.pago__cifra--falta strong').textContent()) === '$3.07' && /^Elige cómo paga el cliente/.test(await abierto(page).locator('.dlg__nota').textContent()));
+  await page.keyboard.press('Enter');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('y Enter sin elegirla no registra lo que falta', (await abierto(page).locator('.pago__lista li').count()) === 1);
+  await page.keyboard.press('c');
   await page.keyboard.press('Enter');
   await esperarSinDialogo(page);
   await page.waitForSelector('#ticket-cobrado:not([hidden])');
   await page.waitForTimeout(1500);
   const ventas2 = [...(await c.leerColeccion('ventas')).values()].filter((x) => x.numero === 2);
-  v.ok('la venta con descuento se guarda con su autorización (las reglas la aceptan)', ventas2.length === 1 && ventas2[0].autorizadoPor === JEFA.codigo && ventas2[0].porMetodo.debito === 507 && ventas2[0].descuentoLineasCentavos === 50);
+  v.ok('la venta con descuento se guarda con su autorización y el pago combinado (las reglas la aceptan)',
+    ventas2.length === 1 && ventas2[0].autorizadoPor === JEFA.codigo && ventas2[0].porMetodo.debito === 200 && ventas2[0].porMetodo.credito === 307 && ventas2[0].descuentoLineasCentavos === 50,
+    JSON.stringify(ventas2[0]?.porMetodo ?? {}));
 
   // ---- 5) ticket en espera
   await escribirEnCaja(page, '049000006346');
@@ -341,6 +393,8 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.screenshot({ path: `${c.SALIDA}/caja-devolucion.png` });
   await page.click('#btn-cobrar');
   await page.waitForSelector('dialog[open] .pago');
+  v.ok('el reembolso también pide elegir cómo se devuelve', (await abierto(page).locator('.dlg__nota').textContent()) === 'Elige cómo se devuelve: Efectivo (E), Débito (D), Crédito (C) u Otro (O).');
+  await page.keyboard.press('e');
   await pulsarEnDialogo(page, 'Registrar reembolso');
   await esperarSinDialogo(page);
   await page.waitForSelector('#ticket-cobrado:not([hidden])');

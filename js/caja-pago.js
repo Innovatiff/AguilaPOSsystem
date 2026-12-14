@@ -3,6 +3,11 @@
  * débito, crédito u otro, y pagos combinados. En una devolución es el
  * reembolso. Las tarjetas se cobran en la terminal del banco: aquí solo se
  * registra el pago ya aprobado. El cálculo vive en js/ticket.js.
+ *
+ * La forma de pago no viene elegida: la cajera la elige en cada pago (E, D, C
+ * u O). Antes venía «Efectivo» de entrada y un Enter (o «Registrar pago») con
+ * el campo vacío registraba como efectivo exacto un cobro hecho con tarjeta: el
+ * corte decía que faltaba efectivo y que no hubo ventas con tarjeta.
  */
 import { METODOS_PAGO, nombreMetodo, estadoCobro, registrarPago, cobrado } from './ticket.js';
 import { t } from './idioma.js';
@@ -32,7 +37,8 @@ export function montosRapidos(pendienteEfectivo) {
  */
 export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) {
   const pagos = [];
-  let metodo = 'efectivo';
+  /** null hasta que la cajera elige; vuelve a null después de cada pago parcial. */
+  let metodo = null;
 
   const cifraTotal = h('strong', { text: dinero(Math.abs(totalCentavos)) });
   const cifraEfectivo = h('strong');
@@ -46,7 +52,7 @@ export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) 
   const botonesMetodo = METODOS_PAGO.map((m) => h('button', {
     type: 'button',
     class: 'opcion',
-    'aria-pressed': m === metodo ? 'true' : 'false',
+    'aria-pressed': 'false',
     dataset: { metodo: m },
   }, icono(ICONO_METODO[m]), h('span', { text: nombreMetodo(m) }), h('kbd', { text: TECLA_METODO[m] })));
   const metodos = h('div', { class: 'metodos', role: 'group', 'aria-label': t('Forma de pago') }, botonesMetodo);
@@ -97,10 +103,21 @@ export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) 
       })))));
 
     for (const boton of botonesMetodo) boton.setAttribute('aria-pressed', String(boton.dataset.metodo === metodo));
-    if (metodo === 'efectivo') {
+    metodos.dataset.elegir = String(metodo === null);
+    if (metodo === null) {
+      etiquetaMonto.textContent = devolucion ? t('Monto a devolver') : t('Monto');
+      campo.placeholder = dinero(pendiente);
+      campo.disabled = false;
+      rapidos.hidden = true;
+      rapidos.replaceChildren();
+      nota.textContent = devolucion
+        ? t('Elige cómo se devuelve: Efectivo (E), Débito (D), Crédito (C) u Otro (O).')
+        : t('Elige cómo paga el cliente: Efectivo (E), Débito (D), Crédito (C) u Otro (O).');
+    } else if (metodo === 'efectivo') {
       etiquetaMonto.textContent = devolucion ? t('Efectivo a devolver') : t('Efectivo recibido');
       campo.placeholder = dinero(pendienteEfectivo);
       campo.disabled = devolucion; // la devolución en efectivo es siempre por lo pendiente
+      if (devolucion) campo.value = '';
       nota.textContent = devolucion
         ? t('Entrega {monto} al cliente (redondeado a 5 ¢).', { monto: dinero(pendienteEfectivo) })
         : t('Vacío = pago exacto. En efectivo el total se redondea a 5 ¢.');
@@ -128,14 +145,24 @@ export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) 
   }
 
   function elegirMetodo(nuevo) {
+    // Lo tecleado antes de elegir se queda (la cajera escribió el monto y luego la forma de pago);
+    // al cambiar de una forma a otra se borra: lo recibido en efectivo no es lo cobrado con tarjeta.
+    if (metodo !== null) campo.value = '';
     metodo = nuevo;
-    campo.value = '';
+    delete metodos.dataset.falta;
     ctxDialogo?.error(null);
     pintar();
     if (!campo.disabled) campo.focus();
   }
 
   function aplicar(montoCentavos) {
+    if (metodo === null) {
+      metodos.dataset.falta = 'true';
+      campo.focus();
+      throw new Error(devolucion
+        ? t('Elige primero cómo se devuelve: Efectivo (E), Débito (D), Crédito (C) u Otro (O).')
+        : t('Elige primero la forma de pago: Efectivo (E), Débito (D), Crédito (C) u Otro (O).'));
+    }
     const estado = estadoCobro(totalCentavos, pagos);
     if (metodo === 'efectivo' && !devolucion && montoCentavos > Math.abs(estado.pendienteEfectivoCentavos) + EXCESO_MAXIMO_CENTAVOS) {
       throw new Error(t('El monto recibido ({monto}) es demasiado alto. Revisa lo que escribiste.', { monto: dinero(montoCentavos) }));
@@ -147,6 +174,7 @@ export function cobrar({ totalCentavos, devolucion = false, alCambiar = null }) 
       ctxDialogo.cerrar({ pagos: [...pagos] });
       return;
     }
+    metodo = null; // lo que falta puede ser con otra forma de pago: se vuelve a elegir
     pintar();
     campo.focus();
   }

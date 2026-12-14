@@ -9,6 +9,7 @@ import { cerrarSesion, RAIZ, EN_CATALOGO, paginaActual } from './auth.js';
 import { db, collection, query, where, onSnapshot } from './firebase.js';
 import { t } from './idioma.js';
 import { botonIdioma } from './boton-idioma.js';
+import { avisoZona } from './zona-horaria.js';
 
 /** Trazos de los íconos (24 × 24, línea de 2 px). */
 const ICONOS = {
@@ -196,6 +197,20 @@ export function pintarNavegacion({ personal, activa }) {
   });
 
   encabezado.append(marca, botonMenu, panel);
+  if (!EN_CATALOGO) avisarZona();
+}
+
+/**
+ * Back office: si la computadora no tiene la hora de Ontario, «hoy», las horas de los tickets y
+ * los reportes por día salen corridos. Los teléfonos del Catálogo toman la hora de la red.
+ */
+function avisarZona() {
+  const contenido = document.getElementById('contenido');
+  const aviso = avisoZona();
+  if (!contenido || !aviso || document.getElementById('aviso-zona')) return;
+  const p = Object.assign(document.createElement('p'), { id: 'aviso-zona', className: 'mensaje mensaje--aviso', textContent: aviso });
+  p.setAttribute('role', 'status');
+  contenido.prepend(p);
 }
 
 /** Insignia con las solicitudes del Catálogo pendientes (back office). */

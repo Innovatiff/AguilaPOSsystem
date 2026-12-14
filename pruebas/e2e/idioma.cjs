@@ -168,8 +168,14 @@ const espanolEn = (texto) => (ESPANOL.exec(texto) ?? [null])[0];
   await page.keyboard.press('F10');
   await page.waitForSelector('dialog[open] .pago');
   v.ok('el cobro en inglés', (await tituloDialogo(page)) === 'Payment · $7.89' && /Record payment/.test(await abierto(page).textContent('.dlg__pie'))
-    && /Cash total \(rounded\)/.test(await abierto(page).textContent('.dlg__cuerpo')), await tituloDialogo(page));
+    && /Cash total \(rounded\)/.test(await abierto(page).textContent('.dlg__cuerpo'))
+    && (await abierto(page).locator('.dlg__nota').textContent()) === 'Choose how the customer pays: Cash (E), Debit (D), Credit (C) or Other (O).', await tituloDialogo(page));
+  await page.keyboard.press('Enter');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('sin forma de pago, el aviso sale en inglés', (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Choose the payment method first: Cash (E), Debit (D), Credit (C) or Other (O).');
+  await page.keyboard.press('e');
   await cliente.waitForSelector('#cobro:not([hidden])', { timeout: 10000 });
+  await cliente.waitForFunction(() => document.getElementById('c-indicacion').textContent !== '', null, { timeout: 10000 });
   v.ok('el cliente ve el cobro en inglés', (await cliente.textContent('#c-falta-nombre')) === 'Balance due' && (await cliente.textContent('#c-indicacion')) === 'Payment method: Cash', await cliente.textContent('#c-indicacion'));
   await page.screenshot({ path: `${c.SALIDA}/idioma-caja-cobro.png` });
   await abierto(page).locator('.rapidos button', { hasText: '$10.00' }).click();

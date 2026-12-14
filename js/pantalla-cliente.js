@@ -154,7 +154,7 @@ export function estadoCliente({ fase, tienda = '', caja = '', atiende = null, co
     const efectivo = cobro.metodo === 'efectivo';
     const pagado = (cobro.pagos ?? []).reduce((suma, p) => suma + Math.abs(p.importeCentavos), 0);
     estado.cobro = {
-      metodo: nombreMetodo(cobro.metodo),
+      metodo: cobro.metodo ? nombreMetodo(cobro.metodo) : null, // null: la cajera aún no elige la forma de pago
       tarjeta: cobro.metodo === 'debito' || cobro.metodo === 'credito',
       pagado: dinero(pagado),
       falta: dinero(Math.abs(efectivo ? cobro.pendienteEfectivoCentavos : cobro.pendienteCentavos)),

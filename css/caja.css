@@ -154,6 +154,13 @@ kbd {
   letter-spacing: 0.02em;
 }
 
+.barra__reloj[data-zona="distinta"] {
+  padding: 2px 8px;
+  border-radius: var(--pos-radio-chico);
+  background: rgba(255, 207, 90, 0.2);
+  color: #ffd977;
+}
+
 .barra__boton {
   display: inline-flex;
   align-items: center;
@@ -483,6 +490,19 @@ kbd {
 .acceso__estado[data-tipo="ocupada"] {
   background: rgba(255, 207, 90, 0.16);
   color: #ffd977;
+}
+
+/* La computadora no tiene la hora de Ontario: los recibos saldrían con otra hora. */
+.acceso__zona {
+  max-width: 34em;
+  margin: 14px 0 0;
+  padding: 10px 16px;
+  border-radius: var(--pos-radio-chico);
+  background: rgba(255, 207, 90, 0.16);
+  color: #ffd977;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
 }
 
 .acceso__form {
@@ -1663,6 +1683,28 @@ dialog.dlg--pantalla {
   gap: 4px;
   min-height: 70px;
   font-size: 15px;
+}
+
+/* Sin forma de pago elegida: los cuatro botones esperan; si se intentó registrar, se marcan en rojo. */
+.metodos[data-elegir="true"] .opcion {
+  border-style: dashed;
+  border-color: var(--pos-aviso);
+}
+
+.metodos[data-falta="true"] {
+  border-radius: var(--pos-radio-chico);
+  outline: 3px solid var(--pos-peligro);
+  outline-offset: 4px;
+  animation: metodos-sacudir 0.3s ease-in-out 2;
+}
+
+@keyframes metodos-sacudir {
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .metodos[data-falta="true"] { animation: none; }
 }
 
 /* Cambio */

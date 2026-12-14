@@ -192,6 +192,19 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   v.ok('la reimpresión sale marcada como copia', /COPIA/.test(await ultimaImpresion()));
   await page.click('dialog.editor--ticket [data-cerrar]');
 
+  // Zona horaria: con la de Ontario no hay aviso; con la del Pacífico, cada página lo dice arriba.
+  v.ok('con la hora de Ontario el back office no avisa de zona horaria', (await page.$('#aviso-zona')) === null);
+  const cdpZona = await page.context().newCDPSession(page);
+  await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  await page.goto(`${c.BASE}/turnos.html`);
+  await page.waitForSelector('#aviso-zona');
+  v.ok('con la hora del Pacífico, el back office avisa arriba que va 3 h atrás',
+    /\(America\/Los_Angeles\): va 3 h atrás\. Los recibos, los cortes y los reportes salen con esa hora\./.test(await page.textContent('#aviso-zona'))
+      && await page.evaluate(() => document.getElementById('contenido').firstElementChild?.id === 'aviso-zona'),
+    await page.textContent('#aviso-zona'));
+  await cdpZona.send('Emulation.setTimezoneOverride', { timezoneId: '' }); // vuelve a la del equipo (TZ de dentro.sh)
+  await cdpZona.detach();
+
   // ---- 3) transacciones
   const filasTx = () => page.$$('#tabla-transacciones tbody tr');
   const esperarFilasTx = (n) => page.waitForFunction((x) => document.querySelectorAll('#tabla-transacciones tbody tr').length === x, n, { timeout: 20000 });

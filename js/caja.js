@@ -57,6 +57,7 @@ import { hayTableta, actualizarPantalla } from './pantalla-remota.js';
 import { t as tx, tc, tEs, locale } from './idioma.js';
 import { botonIdioma } from './boton-idioma.js';
 import { traducirTextoEvento } from './eventos.js';
+import { avisoZona } from './zona-horaria.js';
 
 const $ = (id) => document.getElementById(id);
 const PANTALLAS = ['cargando', 'configurar', 'acceso', 'venta'];
@@ -202,6 +203,8 @@ function pintarRed() {
 
 const formatoFechaLarga = new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
+let minutoZona = -1;
+
 function tic() {
   const ahora = new Date();
   const hhmm = hora(ahora.getTime());
@@ -209,6 +212,32 @@ function tic() {
   $('acceso-reloj').textContent = hhmm;
   const fecha = formatoFechaLarga.format(ahora);
   $('acceso-fecha').textContent = fecha.charAt(0).toUpperCase() + fecha.slice(1);
+  // Una vez por minuto: Windows puede cambiar la zona a media jornada.
+  const minuto = Math.floor(ahora.getTime() / 60000);
+  if (minuto !== minutoZona) {
+    minutoZona = minuto;
+    pintarZona();
+  }
+}
+
+/**
+ * Si la computadora no tiene la hora de Ontario, los recibos, el corte y los reportes salen con
+ * otra hora (pasó: una apertura a las 15:18 se imprimió a las 12:18). Se avisa en el acceso y el
+ * reloj de la barra se pinta de amarillo.
+ */
+function pintarZona() {
+  const aviso = avisoZona();
+  const p = $('acceso-zona');
+  p.hidden = !aviso;
+  p.textContent = aviso ?? '';
+  const reloj = $('barra-reloj');
+  if (aviso) {
+    reloj.dataset.zona = 'distinta';
+    reloj.title = aviso;
+  } else {
+    delete reloj.dataset.zona;
+    reloj.removeAttribute('title');
+  }
 }
 
 // ===================================================================== asignar la computadora a una caja
@@ -313,6 +342,7 @@ function mostrarAcceso({ mensaje = null, tipo = 'error' } = {}) {
   $('acceso-caja').textContent = a.nombre;
   $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
   estadoAcceso(null);
+  pintarZona();
   $('acceso-nip').value = '';
   ocupadoAcceso(false);
   mensajeAcceso(mensaje, tipo);
@@ -2727,6 +2757,7 @@ const ATAJOS = [
   ['F9', tx('Más funciones')], ['F10', tx('Cobrar')], ['Ctrl + B', tx('Bloquear la caja')], ['↑ ↓', tx('Elegir línea')],
   ['+ / −', tx('Una pieza más / menos')], [tx('3 × (o 3*)'), tx('Multiplicar el siguiente producto')],
   [tx('499 + depto.'), tx('Venta libre de $4.99')], ['Esc', tx('Borrar lo escrito')],
+  ['E · D · C · O', tx('Al cobrar: efectivo, débito, crédito u otro')],
 ];
 
 function ayuda() {

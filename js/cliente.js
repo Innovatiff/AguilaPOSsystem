@@ -155,7 +155,7 @@ function pintarVenta(e) {
     $('c-pagado').textContent = cobro.pagado;
     $('c-falta-nombre').textContent = e.devolucion ? t('Por devolver') : t('Falta');
     $('c-falta').textContent = cobro.falta;
-    $('c-indicacion').textContent = e.devolucion
+    $('c-indicacion').textContent = e.devolucion || !cobro.metodo
       ? ''
       : cobro.tarjeta ? t('Pague en la terminal y siga sus indicaciones.') : t('Forma de pago: {metodo}', { metodo: cobro.metodo });
   }

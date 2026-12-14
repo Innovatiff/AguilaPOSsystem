@@ -307,10 +307,13 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
    price and touch a department key for items without a code (`499` = $4.99).
    An unknown barcode asks what it is and sells it (see *New product*
    below). Lines can be changed:
-   quantity, weight, price, discount, void. **Cobrar** (F10): cash with quick
-   bills and the change in big digits (cash totals round to 5 ¢, Canada has no
-   pennies), debit, credit or other, split payments. The receipt prints by
-   itself. Once the server has the ticket, what was sold comes out of the
+   quantity, weight, price, discount, void. **Cobrar** (F10): first choose how
+   the customer pays, every time: **E** cash, **D** debit, **C** credit, **O**
+   other (or touch the button). Nothing is chosen in advance, so Enter alone
+   never records a card sale as cash; after a partial payment the method is
+   chosen again for the rest. Cash has quick bills and the change in big digits
+   (cash totals round to 5 ¢, Canada has no pennies); split payments are
+   allowed. The receipt prints by itself. Once the server has the ticket, what was sold comes out of the
    store's stock (Inventario), for products that have stock there.
 3. **Needs an admin**: discounts (line or ticket), price changes, returns, and
    open-price sales above the limit. An admin types their own PIN on
@@ -337,7 +340,14 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
 
 Keyboard: F1 shortcuts, F2 price check, F3 search, F4/Supr void line, F5
 quantity (weight on a weighed line), F6 hold, F7 ticket discount, F8 return, F9 more, F10 pay, ↑/↓ select
-a line, +/− one more/less, Esc clear.
+a line, +/− one more/less, Esc clear. In the payment window: E cash, D debit,
+C credit, O other, then Enter.
+
+If a register or back-office computer is not on Ontario time (Windows often
+ships set to Pacific time), the register's start screen and every back-office
+page say so, and the register's clock turns yellow: receipts, shift reports and
+the days in reports would carry that computer's time. Set the time zone to
+Eastern Time (Toronto) in Windows and reopen Chrome.
 
 **Rules that keep the money right** (`js/ticket.js`, `firestore.rules`):
 integer cents everywhere; catalog prices are before tax; HST is computed once
