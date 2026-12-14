@@ -361,13 +361,16 @@ function pedirConfirmacion() {
 async function confirmarImpresion() {
   if (modo !== 'confirmar' || !impresion) return;
   const impresos = impresion.filter((i) => hoja.querySelector(`.etiqueta[data-id="${i.producto.id}"]`)).map((i) => ({ id: i.producto.id, precioCentavos: i.producto.precioCentavos }));
-  // Si un administrador cambió el precio (o desactivó el producto) después de imprimir, esa etiqueta ya
-  // salió vieja: se deja pendiente de reimprimir. Además, las reglas rechazarían todo el lote por ella.
-  const items = impresos.filter((i) => {
+  // Si cambió el precio (o se desactivó el producto) después de imprimir, esa etiqueta ya salió vieja y
+  // queda pendiente de reimprimir. Un admin anota el precio que se imprimió (distinto del vigente, sigue
+  // pendiente). Al resto del personal las reglas solo le aceptan el precio vigente de un producto activo:
+  // esas etiquetas no se anotan, porque una sola rechazaría todo el lote.
+  const vigente = (i) => {
     const vivo = catalogo.get(i.id);
     return !vivo || (vivo.activo === true && vivo.precioCentavos === i.precioCentavos);
-  });
-  const viejas = impresos.length - items.length;
+  };
+  const viejas = impresos.filter((i) => !vigente(i)).length;
+  const items = personal.rol === 'admin' ? impresos : impresos.filter(vigente);
   const notaViejas = viejas === 0 ? '' : ` ${viejas === 1
     ? t('{n} etiqueta ya no tiene el precio actual (cambió al imprimir): queda pendiente de reimprimir.', { n: viejas })
     : t('{n} etiquetas ya no tienen el precio actual (cambió al imprimir): quedan pendientes de reimprimir.', { n: viejas })}`;
