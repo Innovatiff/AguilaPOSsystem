@@ -360,9 +360,9 @@ export function pedirValor({ titulo, etiqueta, interpretar, vista = null, inicia
 }
 
 /** Pide un texto corto (motivo, nota). */
-export function pedirTexto({ titulo, etiqueta, inicial = '', nota = null, obligatorio = false, maximo = 120, aceptar = t('Aceptar') }) {
+export function pedirTexto({ titulo, etiqueta, inicial = '', nota = null, obligatorio = false, faltante = null, placeholder = '', maximo = 120, aceptar = t('Aceptar') }) {
   const id = `campo-texto-${contadorDialogos + 1}`;
-  const campo = h('input', { id, autocomplete: 'off', maxlength: maximo, value: inicial });
+  const campo = h('input', { id, autocomplete: 'off', maxlength: maximo, value: inicial, placeholder });
   const cuerpo = [h('label', { for: id, text: etiqueta }), campo];
   if (nota) cuerpo.push(h('p', { class: 'dlg__nota', text: nota }));
   return abrirDialogo({
@@ -374,7 +374,10 @@ export function pedirTexto({ titulo, etiqueta, inicial = '', nota = null, obliga
     ],
     alPulsar: (_valor, ctx) => {
       const texto = campo.value.trim();
-      if (obligatorio && texto === '') throw new Error(`Escribe ${etiqueta.toLowerCase()}.`);
+      if (obligatorio && texto === '') {
+        campo.focus();
+        throw new Error(faltante ?? t('Este campo es obligatorio.'));
+      }
       ctx.cerrar({ texto });
     },
   }).then((r) => (r && typeof r === 'object' ? r.texto : null));

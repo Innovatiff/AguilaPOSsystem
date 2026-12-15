@@ -337,8 +337,11 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
    up to 6 tickets. Cancelled tickets and voided lines are recorded. The printer
    opens the drawer with everything it prints, so a reprinted receipt or an X
    report is recorded as a drawer opening with its reason ("Copia del ticket …",
-   "Corte X"). "Abrir cajón" does not change the expected cash: money taken out
-   or put in goes through cash drop, payout or cash in. Those amounts are in
+   "Corte X"). "Abrir cajón" first asks whether money goes out (to pay for
+   something, or to the safe or the owner) or comes in: those are recorded as a
+   payout, cash drop or cash in, with their amount, so the close subtracts or adds
+   them. A plain drawer opening does not change the expected cash (money taken
+   out that way shows up as a shortage), so it needs a reason. Those amounts are in
    dollars and show what will be recorded in big digits; one typed without a
    decimal point of $100 or more asks first ("2000" is $2,000.00, not $20.00).
    The on-screen keypad replaces a selected value, like the keyboard.

@@ -486,6 +486,52 @@ const totalTicket = (page) => page.textContent('#tot-total');
     aperturas.length === 2 && aperturas.some((m) => m.motivo === 'Corte X') && aperturas.some((m) => /^Copia del ticket \d{6}-01-\d{4}$/.test(m.motivo ?? '')) && aperturas.every((m) => m.importeCentavos === 0),
     JSON.stringify(aperturas.map((m) => m.motivo)));
 
+  // ---- 7b) abrir el cajón sin venta: primero, ¿sale o entra dinero?
+  const abrirCajonDelMenu = async () => {
+    await page.keyboard.press('F9');
+    await page.waitForSelector('dialog[open] .menu-funciones');
+    await abierto(page).locator('.menu-funciones button', { hasText: 'Abrir cajón' }).click();
+    await page.waitForSelector('dialog[open] .opciones');
+  };
+  await abrirCajonDelMenu();
+  const opcionesCajon = await abierto(page).locator('.opcion').evaluateAll((botones) => botones.map((b) => b.childNodes[0].textContent));
+  v.ok('«Abrir cajón» pregunta primero si sale o entra dinero', /¿Sale o entra dinero del cajón\?/.test(await abierto(page).textContent())
+    && JSON.stringify(opcionesCajon) === JSON.stringify(['Sale dinero para pagar algo', 'Sale dinero a la caja fuerte o al dueño', 'Entra dinero al cajón', 'No sale ni entra dinero']), JSON.stringify(opcionesCajon));
+  await page.screenshot({ path: `${c.SALIDA}/caja-abrir-cajon.png` });
+  await abierto(page).locator('.opcion', { hasText: 'Sale dinero para pagar algo' }).click();
+  await page.waitForSelector('dialog[open] #movimiento-monto');
+  v.ok('si sale dinero para pagar algo, se registra como pago desde caja, con su monto y su motivo (el corte lo descuenta)',
+    (await abierto(page).locator('h2').textContent()) === 'Pago desde caja' && /Motivo \(obligatorio\)/.test(await abierto(page).textContent()));
+  await page.keyboard.press('Escape');
+  await esperarSinDialogo(page);
+  await abrirCajonDelMenu();
+  await abierto(page).locator('.opcion', { hasText: 'Sale dinero a la caja fuerte' }).click();
+  await page.waitForSelector('dialog[open] #movimiento-monto');
+  v.ok('a la caja fuerte o al dueño, como retiro', (await abierto(page).locator('h2').textContent()) === 'Retiro de efectivo');
+  await page.keyboard.press('Escape');
+  await esperarSinDialogo(page);
+  await abrirCajonDelMenu();
+  await abierto(page).locator('.opcion', { hasText: 'No sale ni entra dinero' }).click();
+  await page.waitForSelector('dialog[open] input[placeholder="Ej. cambiar un billete de $50"]');
+  const impresasAntes = (await impresiones()).length;
+  await pulsarEnDialogo(page, 'Abrir cajón');
+  await abierto(page).locator('.mensaje-pos[role="alert"]:not([hidden])').waitFor();
+  v.ok('sin dinero de por medio, el motivo es obligatorio', (await abierto(page).locator('.mensaje-pos[role="alert"]').textContent()) === 'Escribe para qué abres el cajón.'
+    && (await impresiones()).length === impresasAntes);
+  await abierto(page).locator('input').fill('Cambiar un billete de $50');
+  await pulsarEnDialogo(page, 'Abrir cajón');
+  await esperarSinDialogo(page);
+  v.ok('con el motivo, imprime el comprobante (la impresora abre el cajón)', /APERTURA DE CAJÓN[\s\S]*Motivo: Cambiar un billete de \$50/.test(await ultimaImpresion()), (await ultimaImpresion()).slice(0, 160));
+  let conMotivo = null;
+  for (let i = 0; i < 30 && !conMotivo; i += 1) {
+    conMotivo = [...(await c.leerColeccion('movimientosCaja')).values()].find((m) => m.tipo === 'apertura' && m.motivo === 'Cambiar un billete de $50') ?? null;
+    if (!conMotivo) await page.waitForTimeout(300);
+  }
+  const movimientosTurno = [...(await c.leerColeccion('movimientosCaja')).values()].filter((m) => m.turno === turnoId);
+  v.ok('queda registrada la apertura con su motivo, sin monto; lo que se canceló no registró nada',
+    conMotivo?.importeCentavos === 0 && conMotivo.turno === turnoId && movimientosTurno.filter((m) => m.tipo === 'pago').length === 0 && movimientosTurno.filter((m) => m.tipo === 'retiro').length === 1,
+    JSON.stringify(movimientosTurno.map((m) => [m.tipo, m.importeCentavos, m.motivo])));
+
   // ---- 8) bloquear y desbloquear
   await page.click('#btn-bloquear');
   await page.waitForSelector('#dlg-bloqueo[open]');

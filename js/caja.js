@@ -2529,18 +2529,41 @@ async function movimientoEfectivo(tipo) {
   evento('efectivo', datos.motivo ? tEs('{movimiento} de {importe} — {motivo}', valores) : tEs('{movimiento} de {importe}', valores), { importeCentavos: datos.importeCentavos, ticket: null });
 }
 
+/**
+ * Abrir el cajón sin venta. Primero se pregunta si sale o entra dinero: así se
+ * registra como Pago desde caja, Retiro o Entrada, con su monto, y el corte lo
+ * descuenta o lo suma (una apertura a secas no cambia el efectivo esperado: lo
+ * que se sacara así saldría como faltante). Si no sale ni entra dinero, el
+ * motivo es obligatorio.
+ */
 async function abrirCajon() {
+  const elegido = await elegir({
+    titulo: tc('titulo', 'Abrir cajón'),
+    texto: tx('¿Sale o entra dinero del cajón? El corte solo descuenta o suma lo que se registra aquí.'),
+    opciones: [
+      { valor: 'pago', texto: tx('Sale dinero para pagar algo'), detalle: tx('Pago desde caja · un proveedor, una compra o un gasto') },
+      { valor: 'retiro', texto: tx('Sale dinero a la caja fuerte o al dueño'), detalle: tx('Retiro de efectivo') },
+      { valor: 'entrada', texto: tx('Entra dinero al cajón'), detalle: tx('Entrada de efectivo · más cambio o más fondo') },
+      { valor: 'nada', texto: tx('No sale ni entra dinero'), detalle: tx('Cambiar un billete, revisar algo') },
+    ],
+  });
+  if (elegido === null) return undefined;
+  if (elegido !== 'nada') return movimientoEfectivo(elegido);
   const motivo = await pedirTexto({
     titulo: tc('titulo', 'Abrir cajón'),
-    etiqueta: tx('Motivo (opcional)'),
-    nota: tx('Se imprime un comprobante (la impresora abre el cajón) y queda registrado en el corte. No cambia el efectivo esperado: si sacas o metes dinero, usa Retiro, Pago desde caja o Entrada.'),
+    etiqueta: tx('Para qué lo abres'),
+    placeholder: tx('Ej. cambiar un billete de $50'),
+    nota: tx('Se imprime un comprobante (la impresora abre el cajón) y queda registrado en el corte, con este motivo.'),
+    obligatorio: true,
+    faltante: tx('Escribe para qué abres el cajón.'),
     aceptar: tx('Abrir cajón'),
   });
-  if (motivo === null) return;
-  const movimiento = registrarMovimiento({ turno: estado.turno, personal: estado.personal, tipo: 'apertura', importeCentavos: 0, motivo: motivo || null });
+  if (motivo === null) return undefined;
+  const movimiento = registrarMovimiento({ turno: estado.turno, personal: estado.personal, tipo: 'apertura', importeCentavos: 0, motivo });
   movimiento.promesa.catch((error) => avisar(tx('No se pudo registrar la apertura: {error}', { error: mensajeDe(error) }), 'error', 0));
   imprimirSeguro(comprobanteMovimiento(movimiento.datos, { tienda: estado.tienda, config: estado.config, turno: estado.turno }));
-  evento('efectivo', motivo ? tEs('Apertura de cajón sin venta — {motivo}', { motivo }) : tEs('Apertura de cajón sin venta'), { importeCentavos: 0, ticket: null });
+  evento('efectivo', tEs('Apertura de cajón sin venta — {motivo}', { motivo }), { importeCentavos: 0, ticket: null });
+  return undefined;
 }
 
 async function corteX() {
