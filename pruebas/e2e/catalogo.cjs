@@ -55,8 +55,8 @@ const CAPTURA = '078949000115';
   await page.waitForFunction(() => /sincronizado/.test(document.getElementById('estado-catalogo').textContent), null, { timeout: 20000 });
   v.ok('con el permiso entra con su correo y su NIP al Catálogo («Productos · Águila Catálogo»)', (await page.title()) === 'Productos · Águila Catálogo');
   const enlaces = await page.$$eval('#navegacion a', (l) => l.map((a) => a.pathname));
-  v.ok('el menú solo tiene el Catálogo: Productos, Recibir mercancía, Captura rápida, Etiquetas, Empacados en tienda y Mis solicitudes; nada del back office',
-    JSON.stringify(enlaces) === JSON.stringify(['/catalogo/index.html', '/catalogo/index.html', '/catalogo/inventario.html', '/catalogo/captura.html', '/catalogo/etiquetas.html', '/catalogo/empacados.html', '/catalogo/solicitudes.html']), enlaces.join(' '));
+  v.ok('el menú solo tiene el Catálogo: Productos, Recibir mercancía, Captura rápida, Etiquetas, Hoja de códigos, Empacados en tienda y Mis solicitudes; nada del back office',
+    JSON.stringify(enlaces) === JSON.stringify(['/catalogo/index.html', '/catalogo/index.html', '/catalogo/inventario.html', '/catalogo/captura.html', '/catalogo/etiquetas.html', '/catalogo/codigos.html', '/catalogo/empacados.html', '/catalogo/solicitudes.html']), enlaces.join(' '));
   v.ok('arriba dice Catálogo y abajo su nombre y correo, con Cerrar sesión', /Catálogo/.test(await page.textContent('.marca__sub')) && /María López/.test(await page.textContent('.usuario__nombre')) && /maria@aguila\.test/.test(await page.textContent('.usuario__nombre')));
   v.ok('el botón de alta dice «Pedir alta de producto»', /Pedir alta de producto/.test(await page.textContent('#btn-nuevo')));
   await page.screenshot({ path: `${c.SALIDA}/catalogo-productos.png` });

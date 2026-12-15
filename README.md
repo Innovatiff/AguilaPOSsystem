@@ -27,9 +27,10 @@ Four apps share the site, the data and the service worker:
 | `reportes.html`, `js/bo-reportes.js` | reports of a period from the shift summaries: totals, tax, by day, payment methods, by person (hours), by register, top products, department sales, control counters; print and CSV |
 | `gestion/cajas.html`, `gestion/configuracion.html`, `gestion/tiendas.html`, `gestion/empleados.html`, `gestion/datos.html` | registers, POS settings, stores (receipt header), employees (email, PIN, Catálogo permission), CSV import/export |
 | `solicitudes.html`, `js/gestion-solicitudes.js`, `js/solicitudes.js` | requests from the Catálogo app and the registers: add a product (the admin sets price and tax class) or remove one; requests for the same barcode are resolved together; badge with the pending count in the sidebar |
-| `catalogo/`, `js/catalogo-solicitudes.js`, `herramientas/paginas-catalogo.mjs` | the staff Catálogo app: `entrar.html` (email + PIN), products, receive deliveries, quick capture, tags, my requests. Its products, inventory, capture and tags pages are generated from the back office ones (`node herramientas/paginas-catalogo.mjs`; a unit test checks they are up to date); the shared screens switch to staff mode by app and role |
+| `catalogo/`, `js/catalogo-solicitudes.js`, `herramientas/paginas-catalogo.mjs` | the staff Catálogo app: `entrar.html` (email + PIN), products, receive deliveries, quick capture, tags, barcode sheet, my requests. Its products, inventory, capture, tags, barcode sheet and packed-in-store pages are generated from the back office ones (`node herramientas/paginas-catalogo.mjs`; a unit test checks they are up to date); the shared screens switch to staff mode by app and role |
 | `js/nip.js`, `js/clave-caja.js` | PIN-only sign-in at the register: HMAC of the PIN with the register key (`secretos/caja`) |
 | `productos.html`, `captura.html`, `imprimir.html`, `prueba-etiquetas.html` | catalog: products, scan-and-add, shelf tags, tag test page |
+| `codigos.html`, `js/pantalla-codigos.js`, `js/hoja-codigos.js`, `css/codigos.css` | **Hoja de códigos**: letter sheets of barcodes to keep at the register (PLU or package code of each product), see [Barcode sheet](#barcode-sheet-for-the-register-hoja-de-códigos). Also in the Catálogo app |
 | `empacados.html`, `js/pantalla-empacados.js`, `js/empaque.js`, `js/empacados.js` | **Empacados en tienda**: products packed in the store with their own new barcode (`4…`), and their bag labels printed many at once. Also in the Catálogo app |
 | `caja/index.html`, `js/caja*.js`, `css/caja.css` | the register: screens, ticket, payment, shift dialogs, local storage |
 | `caja/consulta.html`, `js/consulta.js` | staff price check and PIN change |
@@ -37,7 +38,7 @@ Four apps share the site, the data and the service worker:
 | `js/cliente-tableta.js`, `js/pantalla-remota.js` | customer display on a tablet: an admin pairs it with a register once; the register updates `pantallas/{id}` in Firestore and the tablet reads it without signing in |
 | `js/ticket.js` | ticket math in integer cents: lines, discounts, HST once per ticket, Canadian cash rounding, payments, receipt number (pure, unit tested) |
 | `js/turnos.js` | shift summary (X/Z), cash count, summing shifts for reports (pure, unit tested) |
-| `js/recibo.js`, `css/recibo.css`, `js/code128.js` | thermal receipts (80/58 mm) and reports printed through the browser; Code 128 barcode of the receipt number |
+| `js/recibo.js`, `css/recibo.css`, `js/code128.js` | thermal receipts (80/58 mm) and reports printed through the browser; Code 128 barcode of the receipt number (and of the PLUs on the barcode sheet) |
 | `js/pos-datos.js`, `js/config-pos.js`, `js/verificador.js` | POS data in Firestore, POS settings with defaults, offline PIN verifier (PBKDF2 hash) |
 | `js/bo.js`, `js/grafica.js`, `js/dom.js`, `js/nav.js` | back office helpers, SVG charts, DOM builder, sidebar navigation |
 | `js/idioma.js`, `js/i18n/`, `js/traducir-pagina.js`, `js/idioma-temprano.js`, `js/boton-idioma.js` | Spanish / English: `t()` and dates per language, the English dictionaries by area, the static-page translator and the language button (see [Languages](#languages-español--english)) |
@@ -78,7 +79,9 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   journal, shifts, reports, registers, settings), `idioma` (the whole register
   in English: receipts, X and Z reports, switching language mid-sale, the
   customer display following the register, live activity read in English),
-  plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
+  `codigos` (the barcode sheet: every printed code read back, one letter page
+  per sheet, the banana's code scanned at the register with a simulated
+  scale), plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
   with `js/config.js` pointing at the emulators, so your real config is
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
   in `pruebas/e2e/salida/`. Needs `npx playwright install chromium` once (or
@@ -225,7 +228,8 @@ A sidebar (folding into a menu button on narrow screens) groups the pages:
   control counters (voided lines, cancelled tickets, discounts, price changes,
   approvals, drawer openings, cash drops, payouts). Print or CSV. Shifts still
   open are listed and join the report when they close.
-- **Catálogo**: Productos, Solicitudes, Captura rápida, Etiquetas, Prueba de
+- **Catálogo**: Productos, Solicitudes, Captura rápida, Etiquetas, **Hoja de
+  códigos** (see [Barcode sheet](#barcode-sheet-for-the-register-hoja-de-códigos)), Prueba de
   etiquetas, Importar / exportar (see below), **Empacados en tienda** (see the
   Catálogo app below: the same page), and **Inventario**:
   - *Ajuste rápido* (button at the top): scan the product with the USB scanner
@@ -576,6 +580,8 @@ back office catalog, in staff mode:
   **Ajuste rápido** to count the store and the warehouse from the phone.
   Voiding a delivery is for admins only.
 - **Etiquetas**: print pending shelf tags (the printed price is recorded).
+- **Hoja de códigos**: the barcode sheet for the register, as in the back
+  office (see [Barcode sheet](#barcode-sheet-for-the-register-hoja-de-códigos)).
 - **Empacados en tienda**: what the store packs itself (wheat chicharrón,
   dried chiles…). **Nuevo producto empacado** asks for the name (in Spanish,
   no brand), the price, whether it is taxed (basic groceries such as dried
@@ -847,6 +853,49 @@ date) for exactly those products, in batches of 400. A price changed on
 another station during printing leaves that product pending, as it should.
 The print marker is per product, not per store, which is what the schema
 allows.
+
+## Barcode sheet for the register (Hoja de códigos)
+
+`codigos.html` (back office → Catálogo → **Hoja de códigos**; also in the
+Catálogo app) prints letter-size sheets of barcodes to keep at the register,
+for products that don't carry a barcode of their own: fruit and vegetables,
+bread. The cashier scans the product's code on the sheet and the register adds
+it like any scan; a product sold by weight then shows **Esperando peso** and is
+added as soon as the scale's weight is stable.
+
+- **Adding products**: scan a package barcode, type a PLU (4 or 5 digits) or a
+  name and press Enter, or tap a suggestion. **Añadir todos los productos con
+  PLU** adds every active product with a PLU that is not on the sheet yet, in
+  alphabetical order, and names the weighed products that have no PLU (they
+  can't go on the sheet until they get one in Productos).
+- **What each code holds**: exactly what the register looks up. The product's
+  PLU if it has one, as Code 128 (start C, pairs of digits; a fifth digit goes
+  in subset B, per ISO/IEC 15417 Annex E), with "PLU 4011 · Se pesa" printed
+  under it; otherwise the UPC-A or EAN-13 of its package, the same symbol as on
+  the package. A product with neither, an inactive one, or one no longer in the
+  catalog stays on the list with the reason, but is left off the sheet. The
+  same code can't be on the sheet twice, and if another active product in the
+  same store has the same code, its row warns (the register could pick that
+  one).
+- **Sizes**: Grande 12 per sheet (2 × 6), Normal 24 (3 × 8), Chica 40 (4 × 10).
+  An optional title goes at the top of each sheet, with "Hoja 1 de 2". ↑/↓,
+  Quitar, Ordenar A–Z, Vaciar la hoja.
+- **Printing**: Imprimir (`Alt+P`, or `Ctrl+P`) prints only the sheets: letter
+  paper, scale 100 %, default margins (the page sets 10 mm), no headers or
+  footers. Each sheet is one page, with dashed lines to cut codes out.
+- The list (products, order, size, title) is kept **on that computer**
+  (`localStorage`, key `aguila.hojaCodigos`). Nothing is written to Firestore,
+  so the page needs no rules change.
+- The register needs no change: it already looks up 4–5 digits as a PLU and
+  longer codes as UPC/EAN. Like the receipt's barcode, the PLU codes are Code
+  128, which USB scanners read out of the box; if one doesn't, turn Code 128 on
+  in its settings.
+
+Tests: `pruebas/unitarias/hoja-codigos.test.mjs` and `code128.test.mjs` (every
+encoded PLU is read back by ZXing), and the `codigos` e2e scenario: it builds a
+sheet, reads every printed code back from its rendered image, checks that the
+PDF has one letter page per sheet, and scans the banana's code at the register
+with a simulated scale.
 
 ## Phones: installable apps and camera scanning
 

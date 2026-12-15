@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { simbolosCode128C, modulosCode128C, ZONA_SILENCIO_MODULOS } from '../../js/code128.js';
+import { simbolosCode128, simbolosCode128C, modulosCode128, modulosCode128C, ZONA_SILENCIO_MODULOS } from '../../js/code128.js';
 
 const require = createRequire(import.meta.url);
 const { Code128Reader, BinaryBitmap, HybridBinarizer, RGBLuminanceSource } = require('@zxing/library');
@@ -46,5 +46,46 @@ describe('Code 128 C (código del recibo)', () => {
       const digitos = [i, i + 1, i + 2, i + 3].map((n) => String(n % 100).padStart(2, '0')).join('');
       assert.equal(decodificar(modulosCode128C(digitos)), digitos, digitos);
     }
+  });
+});
+
+describe('Code 128 de cualquier cadena de dígitos (PLU de la hoja de códigos)', () => {
+  it('PLU de 4 dígitos: todo en C (inicio C, 40, 11, verificador, parada)', () => {
+    // (105 + 40·1 + 11·2) % 103 = 64
+    assert.deepEqual(simbolosCode128('4011'), [105, 40, 11, 64, 106]);
+  });
+
+  it('PLU de 5 dígitos: en C de dos en dos y el último en B, tras «Code B» (ISO/IEC 15417, anexo E)', () => {
+    // inicio C, 94, 01, Code B (100), «1» en B (49 − 32 = 17): (105 + 94 + 1·2 + 100·3 + 17·4) % 103 = 54
+    assert.deepEqual(simbolosCode128('94011'), [105, 94, 1, 100, 17, 54, 106]);
+    assert.equal(modulosCode128('94011').length, 11 * 6 + 13);
+  });
+
+  it('con 1 o 3 dígitos, todo en B', () => {
+    // (104 + 17 + 18·2 + 19·3) % 103 = 8
+    assert.deepEqual(simbolosCode128('123'), [104, 17, 18, 19, 8, 106]);
+    assert.deepEqual(simbolosCode128('7'), [104, 23, 24, 106]);
+  });
+
+  it('con un número par de dígitos es el mismo código que el del recibo', () => {
+    for (const digitos of ['12', '4011', '261102010042', '0000']) {
+      assert.deepEqual(simbolosCode128(digitos), simbolosCode128C(digitos), digitos);
+      assert.equal(modulosCode128(digitos), modulosCode128C(digitos), digitos);
+    }
+  });
+
+  it('rechaza lo vacío y lo que no son dígitos', () => {
+    for (const malo of ['', 'abc', '40 11', '4011\n', null, undefined]) assert.throws(() => simbolosCode128(malo), String(malo));
+  });
+
+  it('un escáner lee lo mismo que se codificó: PLU de 4 y 5 dígitos, con ceros a la izquierda', () => {
+    const muestras = ['4011', '94011', '4225', '94225', '0001', '00001', '3082', '99999', '10000', '9999'];
+    for (let n = 0; n < 10000; n += 397) muestras.push(String(n).padStart(4, '0'));
+    for (let n = 0; n < 100000; n += 3989) muestras.push(String(n).padStart(5, '0'));
+    for (const plu of muestras) assert.equal(decodificar(modulosCode128(plu)), plu, plu);
+  });
+
+  it('un escáner lee también 1, 2, 3, 13 y 14 dígitos', () => {
+    for (const digitos of ['5', '42', '123', '0074734040014', '12345678901234']) assert.equal(decodificar(modulosCode128(digitos)), digitos, digitos);
   });
 });

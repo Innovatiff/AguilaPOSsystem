@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hoja de códigos · Águila POS</title>
+  <script src="js/idioma-temprano.js"></script>
+  <script type="module" src="js/traducir-pagina.js"></script>
+  <link rel="icon" href="icons/aguila.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icono-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icono-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#1c1f24">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Águila POS">
+  <script type="module" src="js/pwa.js"></script>
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/codigos.css">
+  <script type="module" src="js/pantalla-codigos.js"></script>
+</head>
+<body>
+  <header id="navegacion" class="encabezado no-imprimir"></header>
+  <main id="contenido" hidden>
+
+    <section id="editor" class="no-imprimir" aria-labelledby="titulo-codigos">
+      <h1 id="titulo-codigos">Hoja de códigos para la caja</h1>
+      <p class="nota">Una hoja carta con el código de barras de los productos que no traen el suyo, como las frutas y
+        verduras. En la caja se escanea el código de la hoja y el producto aparece; si se vende por peso, la caja
+        espera el peso de la báscula.</p>
+      <p id="estado-catalogo" class="nota">Cargando catálogo…</p>
+
+      <div class="barra-acciones">
+        <div class="agregar">
+          <label for="agregar" class="visualmente-oculto">Añadir un producto a la hoja</label>
+          <input id="agregar" type="search" autocomplete="off" spellcheck="false"
+            placeholder="Añadir: escanea o escribe el nombre o el PLU">
+          <div id="sugerencias" class="sugerencias" hidden></div>
+        </div>
+        <button id="btn-con-plu" class="boton boton--secundario" type="button">Añadir todos los productos con PLU</button>
+      </div>
+
+      <div class="barra-acciones">
+        <label class="opcion-hoja">Tamaño
+          <select id="tamano">
+            <option value="grande">Grande · 12 por hoja</option>
+            <option value="normal">Normal · 24 por hoja</option>
+            <option value="chica">Chica · 40 por hoja</option>
+          </select>
+        </label>
+        <label class="opcion-hoja">Título
+          <input id="titulo" type="text" maxlength="60" autocomplete="off" placeholder="Códigos para la caja">
+        </label>
+        <span class="separador"></span>
+        <span id="contador" class="contador-hoja">Ningún código en la hoja</span>
+        <button id="btn-imprimir" class="boton" type="button" disabled>Imprimir <kbd>Alt+P</kbd></button>
+      </div>
+
+      <div id="bloque-lista" hidden>
+        <div class="lista-acciones">
+          <h2 class="lista-acciones__titulo">En la hoja</h2>
+          <button id="btn-ordenar" class="boton boton--secundario" type="button">Ordenar A–Z</button>
+          <button id="btn-vaciar" class="boton boton--secundario" type="button">Vaciar la hoja</button>
+        </div>
+        <div class="marco-lista">
+          <table id="lista" class="tabla lista-codigos">
+            <thead>
+              <tr><th>#</th><th>Producto</th><th>Código en la hoja</th><th></th></tr>
+            </thead>
+            <tbody id="filas"></tbody>
+          </table>
+        </div>
+      </div>
+      <p id="vacia" class="nota">La hoja está vacía. Añade productos con el buscador (escanea su código o escribe
+        su nombre o su PLU) o con «Añadir todos los productos con PLU».</p>
+
+      <details class="ayuda">
+        <summary>Cómo imprimirla y usarla</summary>
+        <ol>
+          <li>En el diálogo de impresión: papel carta, escala 100 % (o «Predeterminada»), márgenes
+            predeterminados y sin encabezados ni pies de página.</li>
+          <li>Cada producto sale con su PLU (o, si no tiene, el código de su empaque). Un producto sin PLU ni
+            código no puede salir: ponle un PLU en Productos.</li>
+          <li>Al estrenar una hoja, escanea en la caja dos o tres códigos y revisa que salga el producto correcto.
+            Un PLU nuevo se puede escanear en cuanto se guarda en Productos.</li>
+          <li>La lista se guarda en esta computadora: al volver a esta página sigue aquí para añadir o quitar
+            productos y reimprimirla.</li>
+        </ol>
+      </details>
+    </section>
+
+    <section id="vista" aria-labelledby="titulo-vista">
+      <h2 id="titulo-vista" class="no-imprimir">Vista previa</h2>
+      <div id="hojas" class="hoja-codigos hoja-codigos--normal"></div>
+    </section>
+
+  </main>
+</body>
+</html>

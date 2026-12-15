@@ -1,0 +1,300 @@
+/* =====================================================================
+   Hoja de códigos para la caja (codigos.html y catalogo/codigos.html)
+   ---------------------------------------------------------------------
+   Hoja carta vertical con márgenes de 10 mm: quedan 195.9 × 259.4 mm.
+   Cada hoja mide 195 × 258 mm (un poco menos, para que el redondeo nunca
+   pase una fila a otra hoja): una línea de título y la rejilla de códigos.
+   En pantalla la misma hoja se ve con su margen blanco alrededor.
+   ===================================================================== */
+@page {
+  size: letter portrait;
+  margin: 10mm;
+}
+
+.opcion-hoja {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.opcion-hoja select,
+.opcion-hoja input {
+  padding: 7px 9px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  font: inherit;
+  font-weight: 400;
+}
+
+.opcion-hoja input {
+  width: 15em;
+}
+
+.contador-hoja {
+  color: var(--color-texto-suave);
+  font-size: 14px;
+}
+
+.lista-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 8px;
+}
+
+.lista-acciones__titulo {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+}
+
+/* La lista larga se desplaza en su marco: la vista previa queda a la vista. */
+.marco-lista {
+  max-height: min(60vh, 560px);
+  overflow: auto;
+  margin-bottom: 18px;
+  border: 1px solid #e3e3e3;
+  border-radius: 6px;
+}
+
+.marco-lista .lista-codigos thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.lista-codigos td.numero {
+  width: 2.5em;
+  color: var(--color-texto-suave);
+}
+
+.lista-codigos td.acciones {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.lista-codigos td.acciones .boton + .boton {
+  margin-left: 6px;
+}
+
+.lista-codigos .secundario {
+  display: block;
+  color: var(--color-texto-suave);
+  font-size: 13px;
+}
+
+.lista-codigos .codigo-texto {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.lista-codigos .aviso-fila {
+  display: block;
+  color: #a12d1f;
+  font-size: 13px;
+}
+
+.lista-codigos tr.fuera td:not(.acciones) {
+  opacity: 0.75;
+}
+
+#titulo-vista {
+  margin-top: 8px;
+}
+
+/* ------------------------------------------------------------- la hoja */
+.hoja-codigos {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 16px;
+  border-radius: 6px;
+  background: var(--color-fondo-suave);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.hoja-codigos__vacia {
+  margin: 0;
+}
+
+.hoja-codigos__pagina {
+  box-sizing: content-box;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 195mm;
+  height: 258mm;
+  padding: 10mm;
+  background: #fff;
+  color: #000;
+  box-shadow: 0 1px 8px rgba(0, 0, 0, 0.18);
+}
+
+.hoja-codigos__cabeza {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4mm;
+  height: 7mm;
+  font-size: 3.6mm;
+  font-weight: 700;
+}
+
+.hoja-codigos__numero {
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.hoja-codigos__rejilla {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--columnas, 3), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--filas, 8), minmax(0, 1fr));
+}
+
+/* Cada código en su recuadro (con línea punteada para recortarlo si se quiere). */
+.codigo-celda {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: var(--celda-relleno);
+  border-right: 0.25mm dashed #9a9a9a;
+  border-bottom: 0.25mm dashed #9a9a9a;
+  text-align: center;
+}
+
+.codigo-celda--arriba {
+  border-top: 0.25mm dashed #9a9a9a;
+}
+
+.codigo-celda--izquierda {
+  border-left: 0.25mm dashed #9a9a9a;
+}
+
+.codigo-celda__nombre {
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--nombre);
+  font-weight: 700;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+
+.codigo-celda__secundario {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: var(--secundario);
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.codigo-celda__barras {
+  flex: none;
+  margin-top: var(--separacion);
+  line-height: 0;
+}
+
+.codigo-celda__barras svg {
+  display: block;
+}
+
+.codigo-celda__pie {
+  margin-top: calc(var(--separacion) / 2);
+  font-size: var(--pie);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.codigo-celda--error {
+  font-size: 3mm;
+  color: #a12d1f;
+}
+
+.hoja-codigos--grande {
+  --nombre: 5.4mm;
+  --secundario: 3.4mm;
+  --pie: 4.2mm;
+  --celda-relleno: 2mm 3mm;
+  --separacion: 1.6mm;
+}
+
+.hoja-codigos--normal {
+  --nombre: 4.1mm;
+  --secundario: 2.8mm;
+  --pie: 3.3mm;
+  --celda-relleno: 1.4mm 2mm;
+  --separacion: 1.1mm;
+}
+
+.hoja-codigos--chica {
+  --nombre: 3.2mm;
+  --secundario: 2.3mm;
+  --pie: 2.7mm;
+  --celda-relleno: 1mm 1.4mm;
+  --separacion: 0.7mm;
+}
+
+/* En pantallas angostas la vista previa se ve en chico para que quepa la hoja entera
+   (solo en pantalla: al imprimir sale a su tamaño). */
+@media screen and (max-width: 1100px) {
+  .hoja-codigos__pagina {
+    zoom: 0.6;
+  }
+}
+
+@media screen and (max-width: 600px) {
+  .hoja-codigos {
+    padding: 10px;
+  }
+
+  .hoja-codigos__pagina {
+    zoom: 0.38;
+  }
+}
+
+@media print {
+  .hoja-codigos__vacia {
+    display: none;
+  }
+
+  .hoja-codigos {
+    display: block;
+    max-width: none;
+    overflow: visible;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .hoja-codigos__pagina {
+    padding: 0;
+    box-shadow: none;
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .hoja-codigos__pagina:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

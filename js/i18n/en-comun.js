@@ -21,6 +21,7 @@ export const COMUN = Object.freeze({
   'Captura rápida': 'Quick Add',
   Etiquetas: 'Shelf Labels',
   'Prueba de etiquetas': 'Label Test',
+  'Hoja de códigos': 'Barcode Sheet',
   'Importar / exportar': 'Import / Export',
   Administración: 'Administration',
   Empleados: 'Employees',
