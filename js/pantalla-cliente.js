@@ -16,7 +16,18 @@
  *   caja → pantalla: { tipo: 'estado', estado }   cada vez que algo cambia
  *                    { tipo: 'latido' }           cada LATIDO_MS: la caja sigue abierta
  *                    { tipo: 'adios' }            la caja se cerró o recargó
+ *                    { tipo: 'quien' }            la caja recién abierta pregunta si ya hay pantalla
  *   pantalla → caja: { tipo: 'hola' }             recién abierta: pide el estado actual
+ *                    { tipo: 'aqui' }             respuesta a «quien»: ya hay una (no se abre otra)
+ *                    { tipo: 'tecla', key, shiftKey }  una tecla que llegó a la pantalla:
+ *                                                 la caja la procesa como suya (teclaParaCaja)
+ *                    { tipo: 'pantalla-cerrada' } la ventana de la pantalla se cerró o recarga
+ *
+ * Entre las dos ventanas (la caja abre la pantalla: es su window.opener):
+ *   pantalla → caja: { tipo: 'pantalla-cliente', completa }  si está a pantalla completa
+ *   caja → pantalla: { tipo: 'pantalla-completa' }  con postMessage(…, { delegate: 'fullscreen' })
+ *                    en la siguiente tecla o toque de quien cobra: le presta ese gesto para
+ *                    ponerse a pantalla completa sola (el navegador no deja hacerlo sin gesto).
  */
 import { formatearMonto, formatearPorcentaje, redondearEfectivo, nombreMetodo, textoPesoDeLinea, porUnidadDePeso, pesoDeLinea } from './ticket.js';
 import { t, idioma, traducirTexto } from './idioma.js';
@@ -40,6 +51,77 @@ export const REVISAR_TABLETA_MS = 60 * 1000;
 export const ANTIGUEDAD_MAXIMA_MS = 20 * 60 * 1000;
 
 export const FASES = Object.freeze(['cerrada', 'libre', 'venta', 'cobro', 'cobrado']);
+
+// Segunda pantalla de la caja: abrirla sola al abrir la caja
+/** Nombre de la ventana de la caja: la pantalla del cliente lo usa para devolverle el teclado. */
+export const VENTANA_CAJA = 'aguila-caja';
+/** Nombre de la ventana de la pantalla del cliente (la abre la caja). */
+export const VENTANA_CLIENTE = 'aguila-pantalla-cliente';
+/** Ajuste de este equipo: 'no' si la caja no debe abrir sola la pantalla del cliente. */
+export const CLAVE_ABRIR_SOLA = 'aguila.caja.clienteSola';
+/** Cuánto espera la caja, al abrirse, a que conteste una pantalla del cliente ya abierta. */
+export const ESPERA_PRESENCIA_MS = 1500;
+/** Intentos de ponerla a pantalla completa con el gesto de la caja que no salieron (luego, no más). */
+export const INTENTOS_COMPLETA = 3;
+/** Mientras no está a pantalla completa, cada cuánto la pantalla le recuerda a la caja que existe. */
+export const RECORDAR_CAJA_MS = 5000;
+
+/** Por omisión la caja la abre sola (si hay dos pantallas); solo un 'no' guardado lo apaga. */
+export const abrirSolaActivada = (guardado) => guardado !== 'no';
+
+/**
+ * La pantalla del cliente entre las de la computadora (window.getScreenDetails()):
+ * cualquiera que no sea la de la caja; si hay varias, la que no es la
+ * principal y, entre esas, la más chica (la del cliente suele ser de 7"–15").
+ */
+export function elegirPantallaCliente(pantallas, actual) {
+  const misma = (a, b) => a === b
+    || (!!a && !!b && a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height);
+  const otras = [...(pantallas ?? [])].filter((p) => p && !misma(p, actual));
+  if (otras.length === 0) return null;
+  const area = (p) => (Number(p.width) || 0) * (Number(p.height) || 0);
+  return otras.sort((a, b) => Number(!!a.isPrimary) - Number(!!b.isPrimary) || area(a) - area(b))[0];
+}
+
+/** Rasgos de window.open: la ventana cubre el área útil de esa pantalla (sin pantalla: una ventana normal). */
+export function rasgosVentanaCliente(pantalla) {
+  if (!pantalla) return 'popup=yes,width=1024,height=640';
+  const n = (x) => Math.round(Number(x) || 0);
+  const ancho = Math.max(320, n(pantalla.availWidth ?? pantalla.width));
+  const alto = Math.max(240, n(pantalla.availHeight ?? pantalla.height));
+  return `popup=yes,left=${n(pantalla.availLeft ?? pantalla.left)},top=${n(pantalla.availTop ?? pantalla.top)},width=${ancho},height=${alto}`;
+}
+
+/**
+ * ¿El centro de la ventana ({ screenX, screenY, outerWidth, outerHeight })
+ * queda fuera de esa pantalla ({ availLeft, availTop, availWidth, availHeight },
+ * como window.screen)? La pantalla del cliente solo se pone a pantalla completa
+ * si está en otra pantalla que la caja: en la misma, la taparía.
+ */
+export function centroFueraDe(ventana, pantalla) {
+  const n = (x) => Number(x) || 0;
+  const x = n(ventana?.screenX) + n(ventana?.outerWidth) / 2;
+  const y = n(ventana?.screenY) + n(ventana?.outerHeight) / 2;
+  const izquierda = n(pantalla?.availLeft);
+  const arriba = n(pantalla?.availTop);
+  return x < izquierda || x >= izquierda + n(pantalla?.availWidth) || y < arriba || y >= arriba + n(pantalla?.availHeight);
+}
+
+const TECLAS_DE_CAJA = new Set(['Enter', 'Backspace', 'Escape', 'Delete', 'ArrowUp', 'ArrowDown', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10']);
+
+/**
+ * Una tecla que llegó a la pantalla del cliente cuando tenía el teclado (el
+ * escáner escribe en la ventana activa): las que usa la caja se le pasan para
+ * que nada se pierda. Los atajos con Ctrl, Alt o Windows son del sistema y del
+ * navegador: no se pasan. Devuelve { key, shiftKey } o null.
+ */
+export function teclaParaCaja(evento) {
+  if (!evento || evento.isComposing || evento.ctrlKey || evento.altKey || evento.metaKey) return null;
+  const tecla = evento.key;
+  if (typeof tecla !== 'string' || tecla === '') return null;
+  if ([...tecla].length === 1 || TECLAS_DE_CAJA.has(tecla)) return { key: tecla, shiftKey: !!evento.shiftKey };
+  return null;
+}
 
 const dinero = formatearMonto;
 

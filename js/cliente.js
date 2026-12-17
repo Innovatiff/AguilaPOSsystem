@@ -21,7 +21,10 @@
  * pantalla lo guarda y se recarga en ese idioma. Antes de tener caja (o si un
  * administrador la desconectó) tiene su propio botón de idioma.
  */
-import { CANAL_CLIENTE, SILENCIO_MS, GRACIAS_MS, ANTIGUEDAD_MAXIMA_MS, esEstadoValido } from './pantalla-cliente.js';
+import {
+  CANAL_CLIENTE, SILENCIO_MS, GRACIAS_MS, ANTIGUEDAD_MAXIMA_MS, esEstadoValido,
+  VENTANA_CAJA, RECORDAR_CAJA_MS, teclaParaCaja, centroFueraDe,
+} from './pantalla-cliente.js';
 import { t, idioma, meridiano, IDIOMAS, CLAVE_IDIOMA } from './idioma.js';
 import { botonIdioma } from './boton-idioma.js';
 
@@ -271,11 +274,125 @@ if (canal) {
       ultimoMensaje = Date.now();
       estado = null;
       firma = '';
+    } else if (data.tipo === 'quien') {
+      // La caja recién abierta pregunta si ya hay pantalla: aquí está (no abre otra).
+      canal.postMessage({ tipo: 'aqui' });
+      avisarACaja();
+      return;
     }
     pintar();
   });
   if (!enTableta()) canal.postMessage({ tipo: 'hola' });
+  window.addEventListener('pagehide', () => {
+    if (!enTableta()) canal.postMessage({ tipo: 'pantalla-cerrada' });
+  });
 }
+
+// ------------------------------------------------------------- segunda pantalla: la caja que la abrió
+
+/**
+ * La caja de esta computadora que abrió esta ventana (y sigue abierta), o
+ * null: abierta a mano, en una tableta o de otro sitio.
+ */
+function cajaQueAbrio() {
+  try {
+    const caja = window.opener;
+    if (!caja || caja.closed || caja.name !== VENTANA_CAJA || caja.location.origin !== window.location.origin) return null;
+    return caja;
+  } catch {
+    return null; // de otro origen: no es la caja
+  }
+}
+
+/** ¿La caja que la abrió está en otra pantalla? Si no, a pantalla completa esta ventana la taparía. */
+function cajaEnOtraPantalla(caja = cajaQueAbrio()) {
+  try {
+    return !!caja && centroFueraDe(caja, window.screen);
+  } catch {
+    return false;
+  }
+}
+
+/** A pantalla completa (con un gesto propio o prestado), solo si no tapa la caja. */
+function pedirPantallaCompleta() {
+  if (document.fullscreenElement) return Promise.resolve();
+  if (!cajaEnOtraPantalla()) return Promise.reject(new Error('en la pantalla de la caja'));
+  return document.documentElement.requestFullscreen?.() ?? Promise.reject(new Error('sin pantalla completa'));
+}
+
+let ultimoAvisoACaja = 0;
+
+/** Le dice a la caja que la abrió si está a pantalla completa: si no, la caja le presta un gesto. */
+function avisarACaja({ fallo = false } = {}) {
+  const caja = cajaQueAbrio();
+  if (!caja || enTableta()) return;
+  ultimoAvisoACaja = Date.now();
+  try {
+    caja.postMessage({ tipo: 'pantalla-cliente', completa: !!document.fullscreenElement, fallo }, window.location.origin);
+  } catch {
+    // la caja se está recargando: al volver pregunta («quien»)
+  }
+}
+
+/** Le devuelve el teclado a la caja (con el gesto de esta tecla o toque): lo que se escanee debe llegar a la caja. */
+function devolverTeclado() {
+  if (!cajaQueAbrio()) return;
+  try {
+    window.open('', VENTANA_CAJA); // la ventana con ese nombre ya existe: solo se le da el foco
+  } catch {
+    // el navegador no lo dejó: se toca la caja
+  }
+}
+
+// La caja le presta el gesto de quien cobra (postMessage con delegate: 'fullscreen'): ahora sí puede.
+window.addEventListener('message', (e) => {
+  if (e.origin !== window.location.origin || !e.source || e.source !== window.opener) return;
+  if (e.data?.tipo !== 'pantalla-completa' || enTableta()) return;
+  if (document.fullscreenElement) {
+    avisarACaja();
+    return;
+  }
+  pedirPantallaCompleta().catch(() => avisarACaja({ fallo: true }));
+});
+
+// Si la pantalla tiene el teclado (se abrió con un toque, o alguien la tocó), lo que se teclee o
+// escanee es para la caja: se le pasa (a la que la abrió o, si no, por el canal), le devuelve el
+// teclado y, con ese mismo gesto, se pone a pantalla completa.
+document.addEventListener('keydown', (e) => {
+  if (enTableta() || configurando || !conectada) return;
+  const tecla = teclaParaCaja(e);
+  if (!tecla) return;
+  const caja = cajaQueAbrio();
+  if (!caja && !canal) return;
+  e.preventDefault();
+  try {
+    if (caja) caja.postMessage({ tipo: 'tecla', ...tecla }, window.location.origin);
+    else canal.postMessage({ tipo: 'tecla', ...tecla });
+  } catch {
+    return; // la caja se está recargando
+  }
+  devolverTeclado();
+  pedirPantallaCompleta().catch(() => {});
+}, true);
+document.addEventListener('click', () => {
+  if (!enTableta() && !configurando) devolverTeclado();
+});
+
+/**
+ * Con el permiso de pantalla completa sin gesto (lo da una política del
+ * navegador para este sitio), se pone sola al abrir; si no, espera el gesto
+ * que le presta la caja.
+ */
+async function completaSinGesto() {
+  if (enTableta() || document.fullscreenElement || !cajaQueAbrio()) return;
+  try {
+    const permiso = await navigator.permissions.query({ name: 'fullscreen', allowWithoutGesture: true });
+    if (permiso.state === 'granted') await pedirPantallaCompleta();
+  } catch {
+    // este navegador no tiene ese permiso
+  }
+}
+
 // La caja de esta misma computadora cambió de idioma: la pantalla también.
 window.addEventListener('storage', (e) => {
   if (e.key === CLAVE_IDIOMA && IDIOMAS.includes(e.newValue) && e.newValue !== idioma() && !enTableta()) window.location.reload();
@@ -452,6 +569,7 @@ document.addEventListener('dblclick', alternarPantallaCompleta);
 document.addEventListener('fullscreenchange', () => {
   $('btn-completa').hidden = !!document.fullscreenElement;
   pintar();
+  avisarACaja();
 });
 window.addEventListener('online', pintar);
 window.addEventListener('offline', pintar);
@@ -474,8 +592,12 @@ mantenerEncendida();
 reloj();
 pintar();
 if (enTableta()) escucharTableta();
+avisarACaja();
+completaSinGesto();
 setInterval(() => {
   reloj();
   pintar(); // silencio de la caja, ticket viejo y fin del «gracias»
   if (canal && !enTableta() && (!conectada || Date.now() - ultimoMensaje > SILENCIO_MS)) canal.postMessage({ tipo: 'hola' });
+  // Mientras no está a pantalla completa se lo recuerda a la caja (p. ej. si la caja se recargó).
+  if (!document.fullscreenElement && Date.now() - ultimoAvisoACaja > RECORDAR_CAJA_MS) avisarACaja();
 }, 1000);

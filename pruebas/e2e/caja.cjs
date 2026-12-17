@@ -92,6 +92,8 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.waitForSelector('#pantalla-acceso:not([hidden])');
   v.ok('queda asignada a Caja 1 y muestra la pantalla de acceso', (await page.textContent('#acceso-caja')) === 'Caja 1' && /El Águila Market/.test(await page.textContent('#acceso-tienda')));
   await page.screenshot({ path: `${c.SALIDA}/caja-acceso.png` });
+  await page.waitForTimeout(2500);
+  v.ok('con una sola pantalla, la caja no abre sola la pantalla del cliente (ni muestra su botón)', ctx.pages().length === 1 && await page.isHidden('#btn-cliente'));
 
   // Zona horaria: con la de la tienda no hay aviso; con la del Pacífico, el acceso lo dice y el reloj se marca.
   v.ok('con la hora de la tienda no hay aviso de zona horaria', await page.isHidden('#acceso-zona') && (await page.getAttribute('#barra-reloj', 'data-zona')) === null);

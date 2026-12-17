@@ -186,6 +186,17 @@ kbd {
   background: #39404a;
 }
 
+/* «Pantalla del cliente»: solo cuando debía abrirse sola y no se abrió (js/caja.js). */
+.barra__cliente {
+  border-color: #ffcf5a;
+  color: #1c1f24;
+  background: #ffcf5a;
+}
+
+.barra__cliente:hover {
+  background: #ffd977;
+}
+
 /* Botón de idioma (js/boton-idioma.js): el globo es de trazo. */
 .barra__idioma svg {
   width: 18px;
@@ -1439,6 +1450,24 @@ dialog.dlg--pantalla {
   line-height: 1.4;
 }
 
+/* Una casilla con su texto (p. ej. «abrirla sola» en Pantalla del cliente). */
+.dlg__casilla {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 16px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.dlg__casilla input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--pos-marca);
+}
+
 /* Lo que se va a registrar, en grande (retiros, entradas, pagos desde caja). */
 .dlg__previa {
   margin: 0;
@@ -2045,6 +2074,22 @@ dialog.dlg--pantalla .bloqueo {
 
 .atajos kbd {
   opacity: 0.8;
+}
+
+/* La caja perdió el teclado (otra ventana lo tiene): lo escaneado no llegaría. */
+.aviso-teclado {
+  position: fixed;
+  z-index: 900;
+  left: 0;
+  right: 0;
+  top: 52px;
+  padding: 12px 20px;
+  color: #1c1f24;
+  background: #ffcf5a;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  font: 700 20px/1.35 var(--pos-fuente);
+  text-align: center;
+  pointer-events: none;
 }
 
 /* Avisos */

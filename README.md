@@ -81,7 +81,11 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   customer display following the register, live activity read in English),
   `codigos` (the barcode sheet: every printed code read back, one letter page
   per sheet, the banana's code scanned at the register with a simulated
-  scale), plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
+  scale), `pantalla` (two emulated screens: the register opens the customer
+  display by itself on the other one, full screen with the first key, scans
+  typed on it reach the register, a reload does not open another, and with
+  pop-ups blocked or without the window permission it says so and offers the
+  button), plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
   with `js/config.js` pointing at the emulators, so your real config is
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
   in `pruebas/e2e/salida/`. Needs `npx playwright install chromium` once (or
@@ -506,16 +510,49 @@ message from Configuración), what was paid and **the change** in large green
 print, then back to the welcome. Returns are marked DEVOLUCIÓN. A register
 with no open shift shows "Caja cerrada". It shows the cashier's first name only.
 
-Setup, once per register:
+**It opens by itself.** Every time the register opens on a computer with two
+screens (an assigned register, on its PIN or sale screen), it opens the
+customer display in its own window on the other screen, sized to it. The
+cashier's first key press (the PIN or the first scan), or a tap on the
+on-screen keypad, puts it in full screen: browsers only let a page go full
+screen after a key press or a tap, so the register lends it the cashier's.
+Its cursor hides and the screen is kept awake. Reloading the register does
+not open a second one: the register asks first and keeps using the open one.
+
+Setup, once per register PC (Chrome or Edge, up to date):
 
 1. Plug the customer screen into the register PC as an **extended** display
    (Windows: Win+P → Extend), any size from 7" (800 × 480) up.
-2. On the register: **Más funciones (F9) → Pantalla del cliente**. A window
-   opens. Chrome or Edge may ask to "manage windows on all your displays":
-   allow it and the window moves to the customer screen by itself; otherwise
-   drag it there.
-3. Touch **Pantalla completa** on it (or double-click it). Its cursor hides
-   and the screen is kept awake.
+2. Allow **pop-ups** for the site, because the register opens the window
+   without anyone touching it. Edge: `edge://settings/content/popups` →
+   Allow → Add `https://<your site>`. Chrome: `chrome://settings/content/popups`
+   → Allowed to send pop-ups and use redirects → Add. (Or click the
+   "pop-up blocked" icon in the address bar → Always allow.)
+3. Open the register. The browser asks once whether the site may **manage
+   windows on all your displays**: choose **Allow** (that is what lets it put
+   the window on the other screen). If it was blocked by mistake, allow it at
+   `edge://settings/content/windowManagement` (Chrome:
+   `chrome://settings/content/windowManagement`).
+
+Both settings belong to the browser profile, so they also apply when the
+register runs as an installed app.
+
+If something is missing, the register says what (a message when it opens),
+and **Más funciones (F9) → Pantalla del cliente** shows what this computer
+still needs. Until then a **Pantalla del cliente** button in the register's
+top bar opens it with a tap (a tap is allowed even when pop-ups are blocked).
+That dialog also has the switch to stop opening it by itself on this
+computer; its **Abrir en esta computadora** button opens it by hand.
+
+The keyboard and the scanner type into whichever window has the keyboard, and
+the register keeps it. If someone taps the customer display, the display
+passes on what is typed or scanned to the register and gives the keyboard
+back; if another window takes it, the register shows "La caja no tiene el
+teclado: toca la pantalla de la caja antes de escanear." until it is touched.
+
+On computers managed by IT, the Chrome or Edge policy
+`AutomaticFullscreenAllowedForUrls` with the site's address lets the display
+go full screen as soon as it opens, without waiting for a key press.
 
 It can also be opened by its address, `https://<your site>/caja/cliente.html`,
 **in the same browser on the same computer** as the register, for example to

@@ -44,6 +44,7 @@
     <div class="barra__caja" id="barra-caja"></div>
     <div class="barra__cajera" id="barra-cajera" hidden></div>
     <div class="barra__espacio"></div>
+    <button class="barra__boton barra__cliente" id="btn-cliente" type="button" hidden><svg class="icono"><use href="#i-pantalla"/></svg><span>Pantalla del cliente</span></button>
     <button class="estado-bascula" id="barra-bascula" type="button" data-estado="aviso" hidden><svg class="icono"><use href="#i-bascula"/></svg><span id="barra-bascula-texto"></span></button>
     <div class="estado-red" id="barra-estado" data-estado="conectando"><span class="estado-red__punto"></span><span id="barra-estado-texto">Conectando…</span></div>
     <div class="barra__reloj" id="barra-reloj">--:--</div>
@@ -51,6 +52,7 @@
       <svg class="icono"><use href="#i-candado"/></svg><span>Bloquear</span>
     </button>
   </header>
+  <div class="aviso-teclado" id="aviso-teclado" role="status" hidden>La caja no tiene el teclado: toca la pantalla de la caja antes de escanear.</div>
 
   <main id="pantalla-cargando" class="pantalla pantalla--centro">
     <div class="cargando"><span class="cargando__giro"></span><p id="cargando-texto">Preparando la caja…</p></div>

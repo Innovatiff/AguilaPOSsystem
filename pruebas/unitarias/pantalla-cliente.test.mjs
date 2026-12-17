@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { lineaDeProducto, lineaDeDepartamento, calcularTicket, registrarPago, armarVenta, estadoCobro } from '../../js/ticket.js';
 import { configConDefectos } from '../../js/config-pos.js';
-import { estadoCliente, lineaCliente, primerNombre, esEstadoValido, MAXIMO_LINEAS } from '../../js/pantalla-cliente.js';
+import {
+  estadoCliente, lineaCliente, primerNombre, esEstadoValido, MAXIMO_LINEAS,
+  abrirSolaActivada, elegirPantallaCliente, rasgosVentanaCliente, teclaParaCaja, centroFueraDe,
+} from '../../js/pantalla-cliente.js';
 import { cargarIngles, fijarIdioma } from '../../js/idioma.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', nombre: 'CLASICO', marca: 'TAJIN', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' };
@@ -154,5 +157,75 @@ describe('pantalla del cliente (js/pantalla-cliente.js)', () => {
     assert.ok(!esEstadoValido({ v: 1, fase: 'venta' }));
     assert.ok(!esEstadoValido({ v: 2, fase: 'libre' }));
     assert.ok(!esEstadoValido(null));
+  });
+
+  describe('abrirla sola en la segunda pantalla', () => {
+    // Como las da window.getScreenDetails(): la de la caja (principal) y la del cliente.
+    const CAJA = { left: 0, top: 0, width: 1920, height: 1080, availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, isPrimary: true };
+    const CLIENTE = { left: 1920, top: 0, width: 1024, height: 600, availLeft: 1920, availTop: 0, availWidth: 1024, availHeight: 600, isPrimary: false };
+
+    it('se abre sola salvo que en esta computadora se haya apagado', () => {
+      assert.equal(abrirSolaActivada(null), true);
+      assert.equal(abrirSolaActivada('si'), true);
+      assert.equal(abrirSolaActivada('no'), false);
+    });
+
+    it('elige la otra pantalla: no la de la caja; entre varias, la que no es principal y la más chica', () => {
+      assert.equal(elegirPantallaCliente([CAJA, CLIENTE], CAJA), CLIENTE);
+      assert.equal(elegirPantallaCliente([CLIENTE, CAJA], CAJA), CLIENTE);
+      // La caja está en la pantalla chica: la otra es la del cliente aunque sea la principal.
+      assert.equal(elegirPantallaCliente([CAJA, CLIENTE], CLIENTE), CAJA);
+      const GRANDE = { ...CLIENTE, left: 2944, width: 2560, height: 1440, availLeft: 2944, availWidth: 2560, availHeight: 1400 };
+      assert.equal(elegirPantallaCliente([CAJA, GRANDE, CLIENTE], CAJA), CLIENTE);
+      assert.equal(elegirPantallaCliente([CAJA], CAJA), null);
+      assert.equal(elegirPantallaCliente([CAJA, CLIENTE], { ...CAJA }), CLIENTE, 'la actual puede venir como otro objeto igual');
+      assert.equal(elegirPantallaCliente([], CAJA), null);
+      assert.equal(elegirPantallaCliente(undefined, CAJA), null);
+    });
+
+    it('la ventana cubre el área útil de esa pantalla (sin pantalla conocida: una ventana normal)', () => {
+      assert.equal(rasgosVentanaCliente(CLIENTE), 'popup=yes,left=1920,top=0,width=1024,height=600');
+      assert.equal(rasgosVentanaCliente({ ...CLIENTE, availTop: 40, availHeight: 560 }), 'popup=yes,left=1920,top=40,width=1024,height=560');
+      // A la izquierda de la principal (coordenadas negativas) y con escala fraccionaria.
+      assert.equal(rasgosVentanaCliente({ left: -1280, top: 0, width: 1280, height: 800.4 }), 'popup=yes,left=-1280,top=0,width=1280,height=800');
+      assert.equal(rasgosVentanaCliente({ left: 0, top: 0, width: 100, height: 50 }), 'popup=yes,left=0,top=0,width=320,height=240');
+      assert.equal(rasgosVentanaCliente(null), 'popup=yes,width=1024,height=640');
+    });
+
+    it('solo a pantalla completa si está en otra pantalla que la caja: en la misma, la taparía', () => {
+      const pantallaCaja = { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040 };
+      const pantallaCliente = { availLeft: 1920, availTop: 0, availWidth: 1024, availHeight: 600 };
+      const ventanaCliente = { screenX: 1920, screenY: 0, outerWidth: 1024, outerHeight: 600 };
+      const ventanaCaja = { screenX: 0, screenY: 0, outerWidth: 1920, outerHeight: 1040 };
+      assert.equal(centroFueraDe(ventanaCliente, pantallaCaja), true);
+      assert.equal(centroFueraDe(ventanaCaja, pantallaCliente), true);
+      // Abierta en la pantalla de la caja (sin permiso para llevarla a la otra), aunque asome un poco.
+      assert.equal(centroFueraDe({ screenX: 1200, screenY: 200, outerWidth: 1024, outerHeight: 640 }, pantallaCaja), false);
+      assert.equal(centroFueraDe(ventanaCaja, pantallaCaja), false);
+      // La otra pantalla a la izquierda o arriba de la principal.
+      assert.equal(centroFueraDe({ screenX: -1024, screenY: 0, outerWidth: 1024, outerHeight: 600 }, pantallaCaja), true);
+      assert.equal(centroFueraDe({ screenX: 0, screenY: -600, outerWidth: 1024, outerHeight: 600 }, pantallaCaja), true);
+      // Sin datos: ni ventana ni pantalla conocidas.
+      assert.equal(centroFueraDe({}, pantallaCaja), false);
+    });
+
+    it('pasa a la caja lo que escanea o teclea quien cobra, no los atajos del sistema', () => {
+      const tecla = (key, extra = {}) => teclaParaCaja({ key, ...extra });
+      assert.deepEqual(tecla('7'), { key: '7', shiftKey: false });
+      assert.deepEqual(tecla('A', { shiftKey: true }), { key: 'A', shiftKey: true });
+      assert.deepEqual(tecla('ñ'), { key: 'ñ', shiftKey: false });
+      for (const key of ['Enter', 'Backspace', 'Escape', 'Delete', 'ArrowUp', 'ArrowDown', 'F1', 'F9', 'F10', ' ']) {
+        assert.deepEqual(tecla(key), { key, shiftKey: false }, key);
+      }
+      for (const key of ['F11', 'F12', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'ArrowLeft', 'Home', 'Unidentified', '', 'Dead']) {
+        assert.equal(tecla(key), null, key);
+      }
+      assert.equal(tecla('c', { ctrlKey: true }), null);
+      assert.equal(tecla('4', { altKey: true }), null);
+      assert.equal(tecla('d', { metaKey: true }), null);
+      assert.equal(tecla('a', { isComposing: true }), null);
+      assert.equal(teclaParaCaja(null), null);
+      assert.equal(teclaParaCaja({ key: 7 }), null);
+    });
   });
 });

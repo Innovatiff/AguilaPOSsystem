@@ -49,7 +49,11 @@ import { pedirAlta } from './solicitudes.js';
 import { palabras } from './esquema.js';
 import { centavosDesdeTexto } from './precios.js';
 import { esNIP } from './identidad.js';
-import { CANAL_CLIENTE, LATIDO_MS, RETRASO_TABLETA_MS, REVISAR_TABLETA_MS, estadoCliente } from './pantalla-cliente.js';
+import {
+  CANAL_CLIENTE, LATIDO_MS, RETRASO_TABLETA_MS, REVISAR_TABLETA_MS, estadoCliente,
+  VENTANA_CAJA, VENTANA_CLIENTE, CLAVE_ABRIR_SOLA, ESPERA_PRESENCIA_MS, INTENTOS_COMPLETA, centroFueraDe,
+  abrirSolaActivada, elegirPantallaCliente, rasgosVentanaCliente, teclaParaCaja,
+} from './pantalla-cliente.js';
 import { hayTableta, actualizarPantalla } from './pantalla-remota.js';
 // En este archivo «t» es el ticket en muchas funciones: la traducción se llama tx().
 // Lo que se guarda (movimientos en vivo) va siempre en español, con tEs() y las
@@ -170,6 +174,10 @@ function mostrar(pantalla) {
   for (const nombre of PANTALLAS) $(`pantalla-${nombre}`).hidden = nombre !== pantalla;
   pintarBarra();
   avisarCliente();
+  vigilarTeclado();
+  pintarBotonCliente();
+  // La computadora ya es una caja: su pantalla del cliente se abre sola (una vez por carga).
+  if (pantalla === 'acceso' || pantalla === 'venta') abrirClienteSola();
 }
 
 function pintarBarra() {
@@ -220,6 +228,8 @@ function tic() {
     pintarZona();
   }
   vigilarReloj();
+  vigilarTeclado();
+  pintarBotonCliente(); // por si cerraron la ventana de la pantalla del cliente
 }
 
 /** Date.now() − performance.now(): no cambia mientras nadie mueva el reloj de la computadora. */
@@ -1087,17 +1097,313 @@ setInterval(() => {
   if (estado.pantalla === 'venta' && !tableta.activa) revisarTableta();
 }, REVISAR_TABLETA_MS);
 
+/**
+ * La pantalla del cliente en esta computadora (segunda pantalla). La caja la
+ * abre sola al abrirse (abrirClienteSola), le presta un gesto para ponerse a
+ * pantalla completa (prestarPantallaCompleta) y procesa las teclas que le
+ * llegan a ella (teclaDeLaPantalla).
+ */
+const cliente = {
+  ventana: null, // su ventana: la que abrió esta caja o la que avisó por postMessage
+  completa: null, // lo último que dijo: true/false; null mientras no se sabe
+  intentos: 0, // gestos prestados sin respuesta de pantalla completa (como mucho INTENTOS_COMPLETA)
+  presente: false, // contestó por el canal: hay una abierta en esta computadora
+  revisada: false, // ya se intentó abrirla sola: el botón de la barra puede mostrarse
+  motivo: null, // por qué no se abrió sola: 'permiso' | 'emergentes' | null
+  sola: false, // se abrió sola en esta carga: el sitio puede abrir ventanas emergentes
+  pantalla: null, // la pantalla del cliente (window.getScreenDetails), si se conoce
+  alContestar: null, // mientras la caja espera la respuesta a «quien»
+};
+
 if (canalCliente) {
   canalCliente.addEventListener('message', ({ data }) => {
-    if (data?.tipo === 'hola') avisarCliente(); // una pantalla recién abierta pide lo de ahora
+    if (!data || typeof data !== 'object') return;
+    if (data.tipo === 'hola' || data.tipo === 'aqui') {
+      // Una pantalla recién abierta pide lo de ahora (hola), o contesta que ya está abierta (aqui).
+      cliente.presente = true;
+      cliente.motivo = null;
+      cliente.alContestar?.();
+      if (data.tipo === 'hola') avisarCliente();
+      pintarBotonCliente();
+    } else if (data.tipo === 'pantalla-cerrada') {
+      cliente.presente = false;
+      cliente.completa = null;
+      pintarBotonCliente();
+    } else if (data.tipo === 'tecla' && !document.hidden) {
+      // De una pantalla que no abrió esta caja (la que la abrió se la pasa directo).
+      teclaDeLaPantalla(data);
+    }
   });
   setInterval(avisarCliente, LATIDO_MS);
   window.addEventListener('pagehide', () => canalCliente.postMessage({ tipo: 'adios' }));
 }
 
+// La pantalla que abrió esta caja dice si está a pantalla completa (y así la caja tiene su ventana),
+// o le pasa una tecla que le llegó a ella.
+window.addEventListener('message', (e) => {
+  if (e.origin !== window.location.origin || !e.source || e.source === window) return;
+  const d = e.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.tipo === 'tecla') {
+    teclaDeLaPantalla(d);
+    return;
+  }
+  if (d.tipo !== 'pantalla-cliente') return;
+  if (cliente.ventana !== e.source) cliente.intentos = 0;
+  cliente.ventana = e.source;
+  cliente.presente = true;
+  cliente.motivo = null;
+  cliente.completa = d.completa === true;
+  if (cliente.completa) cliente.intentos = 0;
+  pintarBotonCliente();
+});
+
+const leerAbrirSola = () => {
+  try {
+    return localStorage.getItem(CLAVE_ABRIR_SOLA);
+  } catch {
+    return null;
+  }
+};
+function guardarAbrirSola(si) {
+  try {
+    localStorage.setItem(CLAVE_ABRIR_SOLA, si ? 'si' : 'no');
+  } catch {
+    // sin almacenamiento: se queda como estaba
+  }
+}
+const hayDosPantallas = () => window.screen?.isExtended === true;
+const abrirSolaAqui = () => abrirSolaActivada(leerAbrirSola()) && hayDosPantallas();
+const ventanaClienteAbierta = () => !!cliente.ventana && !cliente.ventana.closed;
+
+/** ¿Su ventana está en otra pantalla que la caja? A pantalla completa en la misma, taparía la caja. */
+function clienteEnOtraPantalla(ventana = cliente.ventana) {
+  try {
+    return !!ventana && !ventana.closed && centroFueraDe(ventana, window.screen);
+  } catch {
+    return false;
+  }
+}
+
+/** ¿Ya hay una pantalla del cliente abierta en esta computadora? Se pregunta por el canal y se espera un momento. */
+function hayPantallaCliente() {
+  if (!canalCliente) return Promise.resolve(false);
+  if (cliente.presente) return Promise.resolve(true);
+  return new Promise((resolver) => {
+    const fin = setTimeout(() => {
+      cliente.alContestar = null;
+      resolver(cliente.presente);
+    }, ESPERA_PRESENCIA_MS);
+    cliente.alContestar = () => {
+      clearTimeout(fin);
+      cliente.alContestar = null;
+      resolver(true);
+    };
+    canalCliente.postMessage({ tipo: 'quien' });
+  });
+}
+
+/** Permiso para colocar ventanas en otras pantallas: 'granted' | 'prompt' | 'denied', o null si no se sabe. */
+async function permisoVentanas() {
+  for (const name of ['window-management', 'window-placement']) {
+    try {
+      return (await navigator.permissions.query({ name })).state;
+    } catch {
+      // un nombre que este navegador no conoce
+    }
+  }
+  return null;
+}
+
+/** La pantalla del cliente. Con `preguntar`, el navegador puede pedir el permiso de colocar ventanas. */
+async function pantallaParaCliente({ preguntar = false } = {}) {
+  if (!('getScreenDetails' in window)) return null;
+  const permiso = await permisoVentanas();
+  if (permiso === 'denied' || (permiso !== 'granted' && !preguntar)) return null;
+  try {
+    const detalles = await Promise.race([
+      window.getScreenDetails(),
+      new Promise((_, rechazar) => { setTimeout(() => rechazar(new Error('sin respuesta')), 30000); }),
+    ]);
+    cliente.pantalla = elegirPantallaCliente(detalles.screens, detalles.currentScreen);
+  } catch {
+    cliente.pantalla = null; // sin permiso: la ventana no se puede llevar a otra pantalla
+  }
+  return cliente.pantalla;
+}
+
+/** Una ventana recién abierta (window.open devuelve la misma si ya estaba abierta con ese nombre). */
+function tomarVentanaCliente(ventana) {
+  cliente.ventana = ventana;
+  cliente.completa = false;
+  cliente.intentos = 0;
+  cliente.presente = true;
+  cliente.motivo = null;
+}
+
+/** La lleva al área útil de su pantalla, por si el navegador no respetó dónde se pidió. */
+function colocarVentanaCliente(ventana, pantalla) {
+  if (!pantalla || !ventana || ventana.closed) return;
+  try {
+    ventana.moveTo(pantalla.availLeft, pantalla.availTop);
+    ventana.resizeTo(pantalla.availWidth, pantalla.availHeight);
+  } catch {
+    // el navegador no deja moverla: queda donde la abrió
+  }
+}
+
+let abrirSolaIntentada = false;
+
 /**
- * «Pantalla del cliente»: abrirla en esta computadora (segunda pantalla) y,
- * para una tableta, si ya hay una emparejada y cómo emparejarla.
+ * Al abrir la caja (acceso o venta, una vez por carga): si esta computadora
+ * tiene dos pantallas y no se apagó en «Pantalla del cliente», la abre sola en
+ * la otra pantalla; con la primera tecla se pone a pantalla completa. El
+ * navegador solo lo deja si este sitio puede abrir ventanas emergentes y
+ * colocar ventanas (dos permisos que se dan una vez); si falta uno, lo dice y
+ * queda el botón «Pantalla del cliente» en la barra.
+ */
+async function abrirClienteSola() {
+  if (abrirSolaIntentada) return;
+  abrirSolaIntentada = true;
+  try {
+    if (!abrirSolaAqui() || !canalCliente) return;
+    if (await hayPantallaCliente()) return; // ya estaba abierta (se recargó la caja)
+    const pantalla = await pantallaParaCliente({ preguntar: true });
+    if (cliente.presente) return; // contestó mientras el navegador preguntaba
+    if (!pantalla) {
+      cliente.motivo = 'permiso';
+      avisar((await permisoVentanas()) === 'denied'
+        ? tx('La pantalla del cliente no se abrió sola: este sitio tiene bloqueada la «Administración de ventanas». Ponla en «Permitir» en la configuración del sitio (el icono a la izquierda de la dirección).')
+        : tx('La pantalla del cliente no se abrió sola: el navegador no deja a la caja colocar ventanas en la otra pantalla. Toca «Pantalla del cliente» arriba y, cuando lo pregunte, «Permitir».'), 'aviso', 15000);
+      return;
+    }
+    const ventana = window.open(new URL('cliente.html', window.location.href).href, VENTANA_CLIENTE, rasgosVentanaCliente(pantalla));
+    if (!ventana) {
+      cliente.motivo = 'emergentes';
+      avisar(tx('La pantalla del cliente no se abrió sola: el navegador bloquea las ventanas emergentes de este sitio. Permítelas una vez (Más funciones → Pantalla del cliente dice cómo) o toca «Pantalla del cliente» arriba.'), 'aviso', 15000);
+      return;
+    }
+    tomarVentanaCliente(ventana);
+    cliente.sola = true;
+    colocarVentanaCliente(ventana, pantalla);
+    avisarCliente();
+  } catch (error) {
+    console.warn('No se pudo abrir sola la pantalla del cliente', error);
+  } finally {
+    cliente.revisada = true;
+    pintarBotonCliente();
+  }
+}
+
+/** «Pantalla del cliente» en la barra: solo si debía abrirse sola y no está abierta. */
+function pintarBotonCliente() {
+  const boton = $('btn-cliente');
+  if (!boton) return;
+  const enCaja = estado.pantalla === 'acceso' || estado.pantalla === 'venta';
+  boton.hidden = !(enCaja && cliente.revisada && abrirSolaAqui() && !cliente.presente && !ventanaClienteAbierta());
+}
+
+/**
+ * Pantalla completa sin tocar la pantalla del cliente: el navegador solo la
+ * deja con un gesto, así que la caja le presta el de quien cobra (su
+ * siguiente tecla, o un toque en un teclado de la pantalla). Solo esos: un
+ * botón puede necesitar su propio gesto un momento después (conectar la
+ * báscula). Si este navegador no sabe prestarlo, se toca «Pantalla completa»
+ * en ella.
+ */
+function prestarPantallaCompleta(e) {
+  if (!e.isTrusted || cliente.completa !== false || cliente.intentos >= INTENTOS_COMPLETA) return;
+  if (e.type === 'click' && !e.target?.closest?.('.teclado, #teclado-venta')) return;
+  const ventana = cliente.ventana;
+  if (!clienteEnOtraPantalla(ventana)) return; // sigue en la pantalla de la caja: la taparía
+  if (navigator.userActivation && !navigator.userActivation.isActive) return;
+  try {
+    ventana.postMessage({ tipo: 'pantalla-completa' }, { targetOrigin: window.location.origin, delegate: 'fullscreen' });
+    cliente.completa = null; // hasta que diga cómo quedó
+    cliente.intentos += 1;
+  } catch {
+    cliente.intentos += 1; // no se pudo prestar esta vez
+  }
+}
+window.addEventListener('keyup', prestarPantallaCompleta);
+window.addEventListener('click', prestarPantallaCompleta);
+
+const esCampoDeTexto = (n) => n instanceof HTMLTextAreaElement
+  || (n instanceof HTMLInputElement && ['text', 'search', 'tel', 'password', 'number', 'email', 'url'].includes(n.type));
+
+function seleccionDe(campo) {
+  try {
+    return campo.selectionStart === null ? null : [campo.selectionStart, campo.selectionEnd ?? campo.selectionStart];
+  } catch {
+    return null; // tipos sin selección (number, email)
+  }
+}
+
+function escribirEnCampo(campo, texto) {
+  if (campo.disabled || campo.readOnly) return;
+  const largo = campo.maxLength > 0 ? campo.maxLength : Infinity;
+  const seleccion = seleccionDe(campo);
+  if (seleccion) {
+    if (campo.value.length - (seleccion[1] - seleccion[0]) >= largo) return;
+    campo.setRangeText(texto, seleccion[0], seleccion[1], 'end');
+  } else {
+    if (campo.value.length >= largo) return;
+    campo.value += texto;
+  }
+  campo.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: texto }));
+}
+
+function borrarEnCampo(campo) {
+  if (campo.disabled || campo.readOnly || campo.value === '') return;
+  const seleccion = seleccionDe(campo);
+  if (!seleccion) campo.value = campo.value.slice(0, -1);
+  else if (seleccion[0] !== seleccion[1]) campo.setRangeText('', seleccion[0], seleccion[1], 'end');
+  else if (seleccion[0] > 0) campo.setRangeText('', seleccion[0] - 1, seleccion[0], 'end');
+  else return;
+  campo.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+}
+
+/**
+ * Una tecla que le llegó a la pantalla del cliente (tenía el teclado): se
+ * procesa aquí como si se hubiera tecleado en la caja, para que no se pierda
+ * nada de lo escaneado. El keydown va al campo con el foco (la venta escucha
+ * en la página) y, si nadie lo atendió, se hace lo que haría el navegador.
+ */
+function teclaDeLaPantalla(datos) {
+  const tecla = teclaParaCaja(datos);
+  if (!tecla) return;
+  const destino = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
+  const evento = new KeyboardEvent('keydown', { key: tecla.key, shiftKey: tecla.shiftKey, bubbles: true, cancelable: true });
+  destino.dispatchEvent(evento);
+  if (evento.defaultPrevented) return;
+  if (esCampoDeTexto(destino)) {
+    if (tecla.key === 'Enter') destino.form?.requestSubmit();
+    else if (tecla.key === 'Backspace') borrarEnCampo(destino);
+    else if ([...tecla.key].length === 1) escribirEnCampo(destino, tecla.key);
+  } else if (tecla.key === 'Enter' && destino instanceof HTMLButtonElement) {
+    destino.click();
+  } else if (tecla.key === 'Escape') {
+    [...document.querySelectorAll('dialog[open]')].at(-1)?.dispatchEvent(new Event('cancel', { cancelable: true }));
+  }
+}
+
+/**
+ * El escáner escribe en la ventana que tiene el teclado. Si la caja lo pierde
+ * (alguien tocó la pantalla del cliente, otra ventana se puso encima), lo que
+ * se escanee no llega: un aviso lo dice hasta que se toca la caja.
+ */
+function vigilarTeclado() {
+  const aviso = $('aviso-teclado');
+  if (!aviso) return;
+  aviso.hidden = !((estado.pantalla === 'venta' || estado.pantalla === 'acceso') && !document.hasFocus());
+}
+window.addEventListener('blur', () => setTimeout(vigilarTeclado, 300));
+window.addEventListener('focus', vigilarTeclado);
+
+/**
+ * «Pantalla del cliente»: abrirla en esta computadora (segunda pantalla), si
+ * se abre sola al abrir la caja (y qué le falta) y, para una tableta, si ya
+ * hay una emparejada y cómo emparejarla.
  */
 function pantallaDelCliente() {
   const direccion = new URL('cliente.html', window.location.href).href;
@@ -1108,11 +1414,24 @@ function pantallaDelCliente() {
       : tx('Tableta: ninguna emparejada con esta caja.');
     estadoTableta.dataset.activa = String(activa);
   });
+  const casilla = h('input', { type: 'checkbox', id: 'cliente-sola' });
+  casilla.checked = abrirSolaActivada(leerAbrirSola());
+  const estadoSola = h('p', { class: 'dlg__nota', id: 'estado-cliente-sola' });
+  const pintarEstadoSola = () => textoAbrirSola(casilla.checked).then((texto) => { estadoSola.textContent = texto; });
+  casilla.addEventListener('change', () => {
+    guardarAbrirSola(casilla.checked);
+    pintarBotonCliente();
+    pintarEstadoSola();
+  });
+  pintarEstadoSola();
   return abrirDialogo({
     titulo: tx('Pantalla del cliente'),
     clase: 'dlg--ancho',
     cuerpo: [
-      h('p', { class: 'dlg__texto', text: tx('En esta computadora: una segunda pantalla conectada a la caja. Se abre en otra ventana que se lleva a esa pantalla.') }),
+      h('p', { class: 'dlg__texto', text: tx('En esta computadora: una segunda pantalla conectada a la caja como pantalla extendida. Se abre en otra ventana, en esa pantalla.') }),
+      h('label', { class: 'dlg__casilla' }, casilla,
+        h('span', { text: tx('Abrirla sola cada vez que se abre la caja: en la otra pantalla y, con la primera tecla, a pantalla completa') })),
+      estadoSola,
       estadoTableta,
       h('p', { class: 'dlg__nota' }, `${tx('Para usar una tableta: en la tableta abre')} `, h('strong', { text: direccion }),
         tx(', toca «Usar en una tableta» y un administrador elige esta caja. Solo se hace una vez.')),
@@ -1123,33 +1442,46 @@ function pantallaDelCliente() {
     ],
     alPulsar: (valor, ctx) => {
       if (valor !== 'ventana') return;
-      abrirPantallaCliente(); // dentro del toque: el navegador deja abrir la ventana
+      // Dentro del toque: el navegador deja abrir la ventana aunque bloquee las emergentes.
+      if (!abrirVentanaCliente()) throw fallo(tx('El navegador bloqueó la ventana: permite las ventanas emergentes para la caja, o abre caja/cliente.html en la pantalla del cliente.'));
       ctx.cerrar(valor);
     },
   });
 }
 
-/** Abre la pantalla del cliente en otra ventana y, si el navegador lo permite, la lleva a la otra pantalla. */
-function abrirPantallaCliente() {
-  const ventana = window.open(new URL('cliente.html', window.location.href).href, 'aguila-pantalla-cliente', 'popup=yes,width=1024,height=640');
-  if (!ventana) throw fallo(tx('El navegador bloqueó la ventana: permite las ventanas emergentes para la caja, o abre caja/cliente.html en la pantalla del cliente.'));
-  llevarAOtraPantalla(ventana);
-  avisarCliente();
-  avisar(tx('Pantalla del cliente abierta. Llévala a la pantalla que ve el cliente y toca «Pantalla completa».'), 'info', 7000);
+/** Cómo está «abrirla sola» en esta computadora y qué le falta. */
+async function textoAbrirSola(activada) {
+  if (!activada) return tx('Apagado: en esta computadora se abre desde aquí.');
+  if (!hayDosPantallas()) return tx('Ahora hay una sola pantalla: conecta la del cliente como pantalla extendida (en Windows, Win+P → Extender).');
+  if (!('getScreenDetails' in window)) return tx('Este navegador no puede llevar ventanas a otra pantalla: usa Chrome o Edge al día.');
+  const permiso = await permisoVentanas();
+  if (permiso === 'denied') return tx('Falta un permiso: en la configuración de este sitio (el icono a la izquierda de la dirección), «Administración de ventanas» → Permitir.');
+  if (cliente.motivo === 'emergentes') return tx('Falta un permiso: en la configuración de este sitio (el icono a la izquierda de la dirección), «Ventanas emergentes y redirecciones» → Permitir.');
+  if (permiso === 'granted' && cliente.sola) return tx('Lista: se abrió sola al abrir la caja.');
+  if (permiso === 'granted' && (cliente.presente || ventanaClienteAbierta())) return tx('Lista: la pantalla del cliente está abierta en esta computadora.');
+  return tx('Necesita dos permisos de este sitio, una sola vez: «Ventanas emergentes y redirecciones» y «Administración de ventanas» (el navegador pregunta este al abrir la caja: toca «Permitir»).');
 }
 
-/** Chrome y Edge, con el permiso de «administración de ventanas»: la ventana va sola a la otra pantalla, a lo ancho. */
-async function llevarAOtraPantalla(ventana) {
-  try {
-    if (!('getScreenDetails' in window)) return;
-    const detalles = await Promise.race([window.getScreenDetails(), new Promise((_, rechazar) => { setTimeout(() => rechazar(new Error('sin respuesta')), 20000); })]);
-    const otra = detalles.screens.find((s) => s !== detalles.currentScreen);
-    if (!otra || ventana.closed) return;
-    ventana.moveTo(otra.availLeft, otra.availTop);
-    ventana.resizeTo(otra.availWidth, otra.availHeight);
-  } catch {
-    // sin permiso o una sola pantalla: la ventana queda donde la abrió el navegador
-  }
+/**
+ * Abre la pantalla del cliente con el toque de quien cobra (así el navegador
+ * la deja abrir aunque bloquee las ventanas emergentes) y la lleva a la otra
+ * pantalla si puede. Devuelve la ventana, o null si el navegador la bloqueó.
+ */
+function abrirVentanaCliente() {
+  const dos = hayDosPantallas();
+  const pantalla = dos ? cliente.pantalla : null;
+  const ventana = window.open(new URL('cliente.html', window.location.href).href, VENTANA_CLIENTE, rasgosVentanaCliente(pantalla));
+  if (!ventana) return null;
+  tomarVentanaCliente(ventana);
+  pintarBotonCliente();
+  if (pantalla) colocarVentanaCliente(ventana, pantalla);
+  else if (dos) pantallaParaCliente({ preguntar: true }).then((p) => colocarVentanaCliente(ventana, p));
+  avisarCliente();
+  let aviso = tx('Pantalla del cliente abierta. Llévala a la pantalla que ve el cliente y toca «Pantalla completa».');
+  if (pantalla) aviso = tx('Pantalla del cliente abierta en la otra pantalla: con la siguiente tecla se pone a pantalla completa.');
+  else if (dos) aviso = tx('Pantalla del cliente abierta. Si el navegador pregunta, toca «Permitir» y se va sola a la otra pantalla (o llévala ahí); con la siguiente tecla se pone a pantalla completa.');
+  avisar(aviso, 'info', 8000);
+  return ventana;
 }
 
 // ---------------------------------------------------------------- movimientos en vivo
@@ -3249,6 +3581,9 @@ function conectarEventos() {
   $('btn-cobrar').addEventListener('click', () => encolar(cobrarTicket));
   $('btn-cancelar-ticket').addEventListener('click', () => encolar(cancelarTicket));
   $('btn-bloquear').addEventListener('click', bloquear);
+  $('btn-cliente').addEventListener('click', () => {
+    if (!abrirVentanaCliente()) avisar(tx('El navegador bloqueó la ventana: permite las ventanas emergentes para la caja, o abre caja/cliente.html en la pantalla del cliente.'), 'error');
+  });
   $('barra-bascula').addEventListener('click', () => {
     if (estado.pantalla === 'venta' && !estado.bloqueada) encolar(dialogoBascula);
   });
@@ -3304,6 +3639,8 @@ function tomarSinBloqueo() {
 // ===================================================================== arranque
 
 async function arrancar() {
+  // Con este nombre, la pantalla del cliente le devuelve el teclado a esta ventana.
+  window.name = VENTANA_CAJA;
   const sinBloqueo = tomarSinBloqueo();
   $('barra-reloj').after(botonIdiomaCaja());
   conectarEventos();
