@@ -2202,6 +2202,7 @@ dialog.dlg--pantalla .bloqueo {
   .pantalla,
   dialog,
   .avisos-pos,
+  .aviso-teclado,
   .sprite {
     display: none !important;
   }

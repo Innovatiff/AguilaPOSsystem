@@ -154,6 +154,11 @@ async function salirDePantallaCompleta(cliente) {
   v.ok('si otra ventana tiene el teclado, la caja lo avisa en grande',
     (await page.textContent('#aviso-teclado')) === 'La caja no tiene el teclado: toca la pantalla de la caja antes de escanear.');
   await page.screenshot({ path: `${c.SALIDA}/pantalla-sin-teclado.png` });
+  // Si justo entonces sale un ticket, el aviso no se imprime encima.
+  await page.emulateMedia({ media: 'print' });
+  const avisoAlImprimir = await page.$eval('#aviso-teclado', (e) => getComputedStyle(e).display);
+  await page.emulateMedia({ media: 'screen' });
+  v.ok('el aviso no sale en el ticket impreso', avisoAlImprimir === 'none', avisoAlImprimir);
   await page.evaluate(() => {
     document.hasFocus = () => true;
     window.dispatchEvent(new Event('focus'));
