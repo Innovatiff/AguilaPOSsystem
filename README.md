@@ -434,8 +434,9 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
   and only asks Firebase when that does not match.
 - **The status pill tells the truth** even when Windows still shows wifi: it
   turns to "Sin conexión · N por enviar" when the shift's tickets have come
-  only from the local copy for 3 s, or when something has been waiting 8 s
-  without being sent.
+  only from the local copy for 3 s, or when a sale has been waiting 8 s
+  without being sent and the server does not answer either (`servidorVivo`,
+  a read that has to come from the server).
 - **Reloading, or turning the computer off and on, with no internet**: the
   register opens locked, with its shift, in seconds. The service worker keeps
   the app and `js/config.js`; while the session is being recovered the
@@ -444,12 +445,19 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
   copy after 2.5 s (`leerPronto`).
 - **When the internet returns** everything queued is sent by itself. If it
   came back without the browser noticing (the old connections stay mute), the
-  register opens new ones every 30 s while something is waiting
-  (`reconectarServidor`), so nobody has to reload it.
+  register opens new ones every 30 s while something is waiting and the
+  server does not answer (`reconectarServidor`), so nobody has to reload it.
+  While the server does answer, the connections are left alone, however long
+  the queue is: cutting one with writes on their way makes Firestore send
+  them again, and a stock movement sent twice would be counted twice. (After
+  5 minutes of answers with nothing leaving, new connections are opened
+  anyway.)
 - **Stock**: what each sale takes out of the store's stock goes to the server
   only after the sale is there (the rules require it). Until then it is noted
   on the computer (`aguila.pos.salidas.<caja>`), so it survives a reload or a
-  restart, and it is sent exactly once.
+  restart, and it is sent exactly once. After hours without internet that is
+  one line per product sold: signing out waits on "Enviando…" until those
+  have left too (they belong to that cashier's session).
 - **Turning the computer off at the worst moment**: a sale or a cash movement
   is written to the browser's database on that computer *before* its receipt
   prints (`enDisco` in `js/caja.js`; it normally takes a few hundredths of a
@@ -461,6 +469,9 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
   finds the sale, drops the ticket, says so and shows the sale so the receipt
   can be reprinted; a ticket on hold that was already charged is not charged
   again. If the sale was not saved yet, the ticket is simply back on screen.
+  A saved ticket with no lines always comes back as a new ticket (new id): the
+  saved copy can be older than the last sale, and with the old id the next
+  customer's ticket would have looked already charged.
   The day's sequence never falls behind the tickets already in the shift, so
   receipt numbers are not repeated; a number can be skipped (it belonged to a
   ticket whose sale was never saved).

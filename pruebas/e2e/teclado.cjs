@@ -222,6 +222,44 @@ const DEL_NAVEGADOR = ['F12', 'F1', 'F3', 'F6', 'F7', 'F10'];
   v.ok('un código escaneado (fila de números) se agrega como siempre', (await page.textContent('#tot-total')) === '$5.64', await page.textContent('#tot-total'));
   await page.screenshot({ path: `${c.SALIDA}/teclado-venta.png` });
 
+  // ---- 8) (No es del teclado: va aquí porque la caja ya está abierta y con una venta cobrada.)
+  // Apagón justo después de cobrar: el navegador no alcanzó a guardar lo último y el equipo se quedó con el
+  // ticket de ANTES de escanear, vacío y con el id que después llevó la venta. Al prender, ese ticket vacío
+  // es uno nuevo (otro id): antes conservaba el id, y al cobrar al siguiente cliente la caja decía «ya se
+  // había cobrado» y quitaba su ticket sin cobrarlo.
+  const idVenta = [...(await c.leerColeccion('ventas')).keys()][0];
+  await page.evaluate((id) => {
+    const clave = 'aguila.pos.ticket.c1';
+    localStorage.setItem(clave, JSON.stringify({ ...JSON.parse(localStorage.getItem(clave)), id, lineas: [] }));
+  }, idVenta);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#dlg-bloqueo[open]', { timeout: 20000 });
+  await page.fill('#bloqueo-nip', c.EMPLEADA.nip);
+  await page.press('#bloqueo-nip', 'Enter');
+  await page.waitForSelector('#dlg-bloqueo', { state: 'detached', timeout: 15000 });
+  v.ok('(preparación) la caja abre con el ticket vacío que quedó guardado', (await lineas(page)) === 0, `${await lineas(page)} líneas`);
+  await page.keyboard.type(TAJIN, { delay: 2 });
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelectorAll('#ticket-lineas .linea').length === 1, null, { timeout: 15000 });
+  const guardado = await page.evaluate(() => JSON.parse(localStorage.getItem('aguila.pos.ticket.c1')));
+  v.ok('un ticket vacío recuperado lleva un id nuevo, no el de una venta ya cobrada',
+    typeof guardado?.id === 'string' && guardado.id.length > 0 && guardado.id !== idVenta && guardado.lineas.length === 1, `${guardado?.id} / ${idVenta}`);
+  await page.keyboard.press('F10');
+  const abrioCobro = await page.waitForSelector('dialog[open] .pago', { timeout: 8000 }).then(() => true, () => false);
+  const avisosCaja = await page.locator('#avisos-pos').innerText();
+  v.ok('y al cobrar al siguiente cliente se abre el cobro (antes: «ya se había cobrado», y su ticket se quitaba sin cobrar)',
+    abrioCobro && (await lineas(page)) === 1 && !/ya se había cobrado/.test(avisosCaja), `${await lineas(page)} líneas · ${avisosCaja.slice(0, 100)}`);
+  if (abrioCobro) {
+    await page.keyboard.press('e');
+    await page.keyboard.type('10');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#ticket-cobrado:not([hidden])', { timeout: 15000 }).catch(() => {});
+  }
+  await page.waitForTimeout(1500);
+  const todas = await c.leerColeccion('ventas');
+  const folios = [...todas.values()].map((x) => String(x.folio).slice(-4)).sort().join();
+  v.ok('la venta del siguiente cliente queda guardada aparte, con el folio que sigue', todas.size === 2 && folios === '0001,0002', `${todas.size} ventas · ${folios}`);
+
   await browser.close();
   v.terminar(errores);
 })().catch((e) => {

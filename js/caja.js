@@ -21,7 +21,7 @@ import {
   observarConfigPos, observarCaja, observarTienda, observarTurno,
   turnosAbiertosDe, abrirTurno, cerrarTurno, leerTurnoCompleto,
   observarVentasDeTurno, observarMovimientosDeTurno, guardarVenta, registrarMovimiento, registrarEvento,
-  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj, estadoDeVenta, reconectarServidor, leerDeEquipo, servidorContesta,
+  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj, estadoDeVenta, reconectarServidor, leerDeEquipo, servidorContesta, servidorVivo,
 } from './pos-datos.js';
 import { configConDefectos, nombreDepartamento, nombreDeLinea } from './config-pos.js';
 import { movimientosDeVenta, cuentaDesdeConteo } from './inventario.js';
@@ -222,8 +222,10 @@ function pintarBarra() {
 
 /** Lo que tarda la barra en decir «Sin conexión» cuando hay wifi pero el servidor no contesta. */
 const GRACIA_SIN_SERVIDOR_MS = 3000;
-/** Una venta se confirma en menos de un segundo: si en este tiempo no se envía ninguna, no hay conexión. */
+/** Una venta se confirma en menos de un segundo: si en este tiempo no se envía ninguna ni el servidor contesta, no hay conexión. */
 const ESPERA_ENVIO_MS = 8000;
+/** La última vez que el servidor contestó cuando se le preguntó si seguía ahí (vigilarEnvios). */
+let ultimoLatido = 0;
 
 /**
  * ¿Hay conexión de verdad? navigator.onLine solo dice si hay wifi o cable: con el
@@ -232,34 +234,87 @@ const ESPERA_ENVIO_MS = 8000;
  *  - las ventas del turno (se leen en vivo) llevan un rato saliendo de la copia local
  *    (`sinServidorDesde`); la espera evita el parpadeo al abrir, que siempre empieza
  *    por la copia local;
- *  - hay ventas por enviar y en ESPERA_ENVIO_MS no se ha enviado ninguna
- *    (`sinAvanceDesde`): con la caja ya abierta, Firestore puede tardar más de un
- *    minuto en darse cuenta de que la conexión que tenía se quedó muda.
+ *  - hay ventas por enviar, en ESPERA_ENVIO_MS no se ha enviado ninguna
+ *    (`sinAvanceDesde`) y el servidor tampoco contestó cuando se le preguntó
+ *    (`ultimoLatido`, ver vigilarEnvios): con la caja ya abierta, Firestore puede
+ *    tardar más de un minuto en darse cuenta de que la conexión que tenía se quedó muda.
  */
 function hayConexion() {
   if (!navigator.onLine) return false;
   if (estado.pantalla !== 'venta') return true;
   const ahora = Date.now();
   if (estado.sinServidorDesde !== null && ahora - estado.sinServidorDesde >= GRACIA_SIN_SERVIDOR_MS) return false;
-  return !(estado.pendientes > 0 && estado.sinAvanceDesde !== null && ahora - estado.sinAvanceDesde >= ESPERA_ENVIO_MS);
+  return !(estado.pendientes > 0 && estado.sinAvanceDesde !== null && ahora - Math.max(estado.sinAvanceDesde, ultimoLatido) >= ESPERA_ENVIO_MS);
 }
 
-/** Con algo por enviar y sin que se envíe nada en este tiempo, se abren conexiones nuevas con el servidor (y se repite). */
+/** Con algo por enviar y sin que el servidor conteste, cada este tiempo se abren conexiones nuevas con él (y se repite). */
 const REINTENTO_ENVIO_MS = 30000;
+/** Sin que salga ninguna venta en este tiempo se le pregunta al servidor si sigue ahí (antes de que la barra diga «Sin conexión»). */
+const PREGUNTAR_SERVIDOR_MS = 5000;
+/** Lo que se espera su respuesta. */
+const ESPERA_LATIDO_MS = 5000;
+/** El servidor contesta, pero en todo este tiempo no salió nada: algo se atascó, y se abren conexiones nuevas de todos modos. */
+const ATASCO_MS = 5 * 60000;
 let ultimoReintento = 0;
+let ultimaPregunta = 0;
+let preguntando = false;
 
 /**
- * Si hay ventas por enviar y no avanza ninguna, cada REINTENTO_ENVIO_MS se le pide a
- * Firestore que abra conexiones nuevas (reconectarServidor): así, cuando el internet
- * vuelve, lo pendiente sale en medio minuto aunque nadie recargue la caja. Sin wifi no
- * hace falta: el navegador avisa cuando vuelve y Firestore reconecta solo.
+ * Hay ventas por enviar y lleva un rato sin salir ninguna. Puede ser que el servidor no
+ * conteste (hay wifi pero no internet, o el internet volvió y las conexiones abiertas se
+ * quedaron mudas), o que conteste y la venta espere su turno detrás de mucha cola: al
+ * volver el internet tras horas, cada venta confirmada manda además sus existencias,
+ * renglón por renglón. Se le pregunta al servidor (servidorVivo):
+ *  - no contesta: cada REINTENTO_ENVIO_MS se le pide a Firestore que abra conexiones
+ *    nuevas (reconectarServidor); así, cuando el internet vuelve, lo pendiente sale en
+ *    medio minuto aunque nadie recargue la caja. Sin wifi no hace falta: el navegador
+ *    avisa cuando vuelve y Firestore reconecta solo;
+ *  - contesta: la cola va saliendo. La barra dice «Enviando…», se puede pedir una
+ *    autorización y la conexión NO se toca: cortarla con escrituras en camino hace que
+ *    se manden otra vez, y las de existencias (increment) se aplicarían dos veces.
  */
 function vigilarEnvios() {
-  if (estado.pantalla !== 'venta' || !navigator.onLine || estado.pendientes === 0 || estado.sinAvanceDesde === null) return;
+  if (preguntando || estado.pantalla !== 'venta' || !navigator.onLine || estado.pendientes === 0 || estado.sinAvanceDesde === null) return;
   const ahora = Date.now();
-  if (ahora - Math.max(estado.sinAvanceDesde, ultimoReintento) < REINTENTO_ENVIO_MS) return;
-  ultimoReintento = ahora;
-  reconectarServidor().catch((error) => console.warn('No se pudo reabrir la conexión con el servidor', error?.code ?? error));
+  if (ahora - Math.max(estado.sinAvanceDesde, ultimaPregunta) < PREGUNTAR_SERVIDOR_MS) return;
+  preguntando = true;
+  ultimaPregunta = ahora;
+  servidorVivo(ESPERA_LATIDO_MS).then((vivo) => {
+    const sinAvance = estado.sinAvanceDesde;
+    if (sinAvance === null || estado.pendientes === 0 || estado.pantalla !== 'venta') return null; // salió todo mientras se preguntaba
+    const parado = Date.now() - Math.max(sinAvance, ultimoReintento);
+    if (vivo) {
+      ultimoLatido = Date.now();
+      pintarRed();
+      if (parado < ATASCO_MS) return null;
+    } else if (!navigator.onLine || parado < REINTENTO_ENVIO_MS) {
+      return null;
+    }
+    ultimoReintento = Date.now();
+    return reconectarServidor();
+  }).catch((error) => console.warn('No se pudo reabrir la conexión con el servidor', error?.code ?? error))
+    .finally(() => { preguntando = false; });
+}
+
+/**
+ * Espera a que la cola de la sesión quede vacía, lo que tarde. Cada REINTENTO_ENVIO_MS mira
+ * si el servidor contesta: si no, abre conexiones nuevas (el internet pudo volver con las
+ * viejas mudas); si contesta, la cola va saliendo y la conexión no se toca (ver
+ * vigilarEnvios), salvo que lleve ATASCO_MS contestando sin terminar.
+ */
+async function esperarColaVacia() {
+  let contestando = 0; // vueltas seguidas con el servidor contestando y la cola sin vaciarse
+  while (!await esperarEnvios(REINTENTO_ENVIO_MS)) {
+    if (!navigator.onLine) {
+      contestando = 0;
+      continue;
+    }
+    const vivo = await servidorVivo(ESPERA_LATIDO_MS);
+    contestando = vivo ? contestando + 1 : 0;
+    if (vivo && contestando * REINTENTO_ENVIO_MS < ATASCO_MS) continue;
+    contestando = 0;
+    await reconectarServidor().catch(() => {});
+  }
 }
 
 function pintarRed() {
@@ -668,6 +723,10 @@ async function iniciarVenta(turno, { bloqueada = false } = {}) {
   estado.saliendo = false;
   const guardado = local.leerTicket(turno.caja);
   estado.ticket = guardado?.turno === turno.id && Array.isArray(guardado.lineas) ? { ...nuevoTicket(), ...guardado } : nuevoTicket();
+  // Un ticket guardado sin líneas es un ticket nuevo: lleva otro id. La venta lleva el id de su ticket, y la
+  // copia guardada puede ser vieja (un apagón antes de que el navegador guardara lo último, u otra ventana de
+  // la caja): con el id de antes, al cobrar al siguiente cliente la caja creería que ese ticket ya está cobrado.
+  if (!estado.ticket.lineas.length) estado.ticket.id = idTicket();
   estado.seleccion = null;
   estado.entrada = '';
   estado.multiplicador = null;
@@ -829,24 +888,28 @@ async function salir({ turnoCerrado = false, mensaje = null, tipo = 'info' } = {
  */
 async function esperarEnviosAntesDeSalir() {
   if (!auth.currentUser) return;
-  if (!await esperarEnvios(1500)) {
-    mostrar('acceso');
-    const a = estado.asignacion;
-    if (a) {
-      $('acceso-caja').textContent = a.nombre;
-      $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
-    }
-    ocupadoAcceso(true, tx('Enviando…'));
-    estadoAcceso(tx('Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.'), 'enviando');
-    // Mientras no termine de enviarse, cada rato se abren conexiones nuevas (ver vigilarEnvios).
-    while (!await esperarEnvios(REINTENTO_ENVIO_MS)) {
-      if (navigator.onLine) await reconectarServidor().catch(() => {});
-    }
-    estadoAcceso(null);
-  }
-  // El servidor ya tiene las ventas: lo que sacaron de las existencias se manda ahora, con esta misma sesión.
+  await vaciarColaAntesDeSalir(1500, tx('Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.'));
+  // El servidor ya tiene las ventas: lo que sacaron de las existencias se manda ahora, con esta misma
+  // sesión. Tras horas sin internet son muchos renglones: también se espera a que salgan (con la sesión
+  // cerrada se quedarían en esta computadora hasta que esa persona volviera a entrar aquí).
   await revisarSalidas();
-  await esperarEnvios(4000);
+  await vaciarColaAntesDeSalir(4000, tx('Enviando al servidor lo que quedó pendiente. No apagues ni cierres esta computadora: en cuanto termine, la caja queda lista para entrar.'));
+}
+
+/** Si en `graciaMs` la cola no quedó vacía, la pantalla de entrada espera bloqueada, con ese aviso, a que se envíe todo. */
+async function vaciarColaAntesDeSalir(graciaMs, aviso) {
+  if (await esperarEnvios(graciaMs)) return;
+  mostrar('acceso');
+  const a = estado.asignacion;
+  if (a) {
+    $('acceso-caja').textContent = a.nombre;
+    $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
+  }
+  ocupadoAcceso(true, tx('Enviando…'));
+  estadoAcceso(aviso, 'enviando');
+  // Mientras no termine de enviarse: si el servidor no contesta, cada rato se abren conexiones nuevas.
+  await esperarColaVacia();
+  estadoAcceso(null);
 }
 
 /** El turno se cerró desde otro lugar (un administrador, desde el back office o desde otra caja). */

@@ -69,6 +69,44 @@ export function servidorContesta(cajaId, ms) {
   return Promise.race([lectura, new Promise((listo) => { setTimeout(() => listo(false), ms); })]);
 }
 
+/** Un documento de `cajas` que no existe y que nadie escucha: preguntar por él obliga a ir al servidor. */
+const LATIDO = '_latido_';
+
+/**
+ * ¿El servidor contesta AHORA por las conexiones que Firestore tiene abiertas? Con la caja abierta
+ * servidorContesta no sirve para esto: la caja ya escucha su documento, y Firestore contesta con lo
+ * que tiene sin preguntarle a nadie (una conexión que se quedó muda sigue pareciendo viva varios
+ * minutos). Aquí se escucha un momento un documento que nadie más escucha: solo vale la respuesta
+ * que viene del servidor (también «sin permiso»). false si en `ms` no llegó.
+ * @returns {Promise<boolean>}
+ */
+export function servidorVivo(ms) {
+  return new Promise((resolver) => {
+    let dejar = null;
+    let resuelto = false;
+    const terminar = (vivo) => {
+      if (resuelto) return;
+      resuelto = true;
+      clearTimeout(reloj);
+      try {
+        dejar?.();
+      } catch {
+        // ya no escuchaba
+      }
+      resolver(vivo);
+    };
+    const reloj = setTimeout(() => terminar(false), ms);
+    try {
+      dejar = onSnapshot(doc(db, 'cajas', LATIDO), { includeMetadataChanges: true },
+        (d) => { if (!d.metadata.fromCache) terminar(true); },
+        (error) => terminar(error?.code !== 'unavailable'));
+      if (resuelto) dejar();
+    } catch {
+      terminar(false);
+    }
+  });
+}
+
 /**
  * Corta las conexiones de Firestore con el servidor y abre otras nuevas. Cuando el
  * internet vuelve solo después de un rato caído (hay wifi, nadie avisa), las

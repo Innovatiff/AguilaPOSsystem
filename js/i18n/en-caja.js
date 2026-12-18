@@ -646,6 +646,7 @@ export const CAJA = Object.freeze({
   // Revisión: reloj, envíos pendientes al salir, montos
   'El reloj de esta computadora está mal puesto (lee el aviso bajo la hora). Corrígelo y vuelve a entrar.': "This computer's clock is wrong (read the notice under the time). Fix it and sign in again.",
   'Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.': "Some sales or cash movements still have to reach the server (no internet). Do not turn off or close this computer, and check the connection: as soon as they are sent, the register is ready to sign in.",
+  'Enviando al servidor lo que quedó pendiente. No apagues ni cierres esta computadora: en cuanto termine, la caja queda lista para entrar.': "Sending what was left pending to the server. Do not turn off or close this computer: as soon as it finishes, the register will be ready to sign in.",
   'Con {metodo} no se puede cobrar {monto}: solo faltan {falta}. Revisa el monto.': 'You cannot charge {monto} by {metodo}: only {falta} is due. Check the amount.',
   'Con {metodo} no se puede devolver {monto}: solo faltan {falta}. Revisa el monto.': 'You cannot refund {monto} by {metodo}: only {falta} is left. Check the amount.',
   'Aquí el monto va en dólares: 20 son $20.00. Si querías {otro}, corrige el monto.': 'Here the amount is in dollars: 20 means $20.00. If you meant {otro}, correct the amount.',
