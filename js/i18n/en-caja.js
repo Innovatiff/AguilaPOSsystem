@@ -343,6 +343,7 @@ export const CAJA = Object.freeze({
   'Escribe el NIP de 6 dígitos del administrador.': 'Enter the administrator’s 6-digit PIN.',
   'Esta caja todavía no tiene su clave: al cerrar el turno, un administrador debe configurarla otra vez («Asignar esta computadora a otra caja»).': 'This register does not have its key yet: once the shift is closed, an administrator needs to set it up again (“Assign this computer to another register”).',
   'Sin conexión: para autorizar se necesita internet.': 'Offline: approvals require an internet connection.',
+  'Sin conexión: para entrar se necesita internet.': 'Offline: signing in requires an internet connection.',
 
   // devoluciones, espera y cancelación
   'AAMMDD-CC-NNNN': 'YYMMDD-RR-NNNN',

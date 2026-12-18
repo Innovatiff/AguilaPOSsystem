@@ -16,7 +16,10 @@
  *  - cerrar el turno sin internet: se imprime el corte, la caja espera en «Enviando…»,
  *    se apaga, y al prenderla con internet termina de enviar y queda lista (y si no
  *    se apaga, termina sola cuando vuelve el internet);
- *  - el back office ya abierto también abre sin internet con lo guardado.
+ *  - el back office ya abierto también abre sin internet con lo guardado;
+ *  - la pantalla del cliente de la segunda pantalla abre y sigue a la caja sin internet;
+ *  - lo que necesita a un administrador (un descuento) y entrar con el NIP no se pueden
+ *    sin internet, pero la caja lo dice pronto en vez de quedarse esperando.
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -36,6 +39,11 @@ const TOPE_DESBLOQUEO_MS = 2000;
 const TOPE_ABRIR_SIN_WIFI_S = 6;
 const TOPE_ABRIR_SIN_INTERNET_S = 12;
 const TOPE_BARRA_S = 25;
+/** Autorizar sin internet: la caja contesta a los 12 s (ESPERA_AUTORIZACION_MS en js/caja.js) si aún no sabe que no hay conexión; si ya lo sabe, al momento. */
+const TOPE_AUTORIZAR_S = 15;
+const TOPE_AUTORIZAR_SABIENDO_S = 3;
+/** Entrar sin internet: la caja contesta a los 9 s (ESPERA_ENTRAR_MS + ESPERA_ENTRAR_SEGUNDA_MS en js/caja.js). */
+const TOPE_ENTRAR_S = 13;
 /** Lo pendiente sale a más tardar medio minuto después de que vuelve el internet (REINTENTO_ENVIO_MS en js/caja.js), más el envío. */
 const TOPE_ENVIO_S = 60;
 
@@ -91,13 +99,43 @@ async function abrirPerfil(dir, errores) {
   return { ctx, page };
 }
 
-/** Escanea y deja el cobro en efectivo exacto a una tecla (Enter) de registrarse. */
-async function prepararCobro(page, codigo) {
+async function escanear(page, codigo) {
   await escribirEnCaja(page, codigo);
   await page.waitForSelector('#ticket-lineas .linea', { timeout: 10000 });
+}
+
+/** Deja el cobro en efectivo exacto del ticket en pantalla a una tecla (Enter) de registrarse. */
+async function abrirCobro(page) {
   await page.keyboard.press('F10');
   await page.waitForSelector('dialog[open] .pago', { timeout: 10000 });
   await page.keyboard.press('e');
+}
+
+/** Escanea y deja el cobro en efectivo exacto a una tecla (Enter) de registrarse. */
+async function prepararCobro(page, codigo) {
+  await escanear(page, codigo);
+  await abrirCobro(page);
+}
+
+/**
+ * Pide un descuento del 10 % para la línea del ticket: lo tiene que autorizar un administrador, y eso
+ * pasa por el servidor. Sin internet la caja debe decirlo, y pronto. Deja el ticket como estaba.
+ * @returns {Promise<{ aviso: boolean, segundos: number, sinDescuento: boolean }>}
+ */
+async function descuentoSinInternet(page) {
+  await page.click('#ticket-lineas .linea');
+  await page.click('#acciones-linea [data-accion="descuento-linea"]');
+  await page.waitForSelector('dialog[open] .opciones');
+  await abierto(page).locator('.rapidos button', { hasText: '10 %' }).click();
+  await page.waitForSelector('dialog[open] #aut-nip');
+  await page.fill('#aut-nip', JEFA.nip);
+  const t = Date.now();
+  await pulsarEnDialogo(page, 'Autorizar');
+  const aviso = await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] .mensaje-pos')].some((n) => /para autorizar se necesita internet/.test(n.textContent)), null, { timeout: 45000 }).then(() => true, () => false);
+  const segundos = (Date.now() - t) / 1000;
+  await pulsarEnDialogo(page, 'Cancelar');
+  await esperarSinDialogo(page);
+  return { aviso, segundos, sinDescuento: !/Desc\./.test(await page.textContent('#ticket-lineas')) };
 }
 
 /** Escanea, cobra en efectivo exacto y espera el recibo. @returns {Promise<number>} milisegundos */
@@ -250,7 +288,18 @@ const vendidoTajin = async () => (await c.leerDoc('existencias/talbot__p-tajin')
 
     // ---- se va otra vez; ahora se recarga la caja y luego se apaga la computadora
     await red.poner('colgar');
-    await vender(page, COCA);
+    // La venta 3. Antes de cobrarla piden un descuento: lo autoriza un administrador y eso pasa por el
+    // servidor, así que sin internet no se puede. El internet se acaba de ir y la caja todavía no lo
+    // sabe (dice «En línea»): pregunta, y en vez de quedarse 30 s en «Comprobando…» lo dice pronto.
+    await escanear(page, COCA);
+    const barraAlPedir = await barra(page);
+    const pedido3 = await descuentoSinInternet(page);
+    v.ok(`pedir un descuento con el internet recién caído: la caja dice que para autorizar se necesita internet en menos de ${TOPE_AUTORIZAR_S} s, y el ticket sigue sin descuento`,
+      pedido3.aviso && pedido3.segundos < TOPE_AUTORIZAR_S && pedido3.sinDescuento, `${pedido3.segundos.toFixed(1)} s · la barra decía «${barraAlPedir}»`);
+    await abrirCobro(page);
+    await page.keyboard.press('Enter');
+    await esperarSinDialogo(page);
+    await page.waitForSelector('#ticket-cobrado:not([hidden])', { timeout: 10000 });
     let t0 = Date.now();
     await page.reload({ waitUntil: 'commit', timeout: 30000 }).catch(() => {});
     let abrio = await hastaBloqueada(page, 40);
@@ -260,7 +309,13 @@ const vendidoTajin = async () => (await c.leerDoc('existencias/talbot__p-tajin')
     // La venta 4 (su folio se comprueba al final, en el servidor): la computadora se apaga con el
     // recibo imprimiéndose. La venta ya estaba en el disco: al prender sigue ahí, por enviar, y
     // también lo que saca de las existencias (es Tajín: al final tienen que haber salido 4).
-    await prepararCobro(page, TAJIN);
+    await escanear(page, TAJIN);
+    // Otro descuento, ahora con la barra ya en «Sin conexión»: la caja ni pregunta, lo dice al momento.
+    const sabiendo = await esperarHasta(async () => /^sin-conexion/.test(await barra(page)), { topeS: TOPE_BARRA_S });
+    const pedido4 = await descuentoSinInternet(page);
+    v.ok(`y con la barra ya en «Sin conexión», lo dice al momento (menos de ${TOPE_AUTORIZAR_SABIENDO_S} s)`,
+      !!sabiendo.valor && pedido4.aviso && pedido4.segundos < TOPE_AUTORIZAR_SABIENDO_S && pedido4.sinDescuento, `${pedido4.segundos.toFixed(1)} s · ${await barra(page)}`);
+    await abrirCobro(page);
     await apagarImprimiendo(ctx, page, () => page.keyboard.press('Enter'));
     ({ ctx, page } = await abrirPerfil(perfil, errores));
     t0 = Date.now();
@@ -273,6 +328,19 @@ const vendidoTajin = async () => (await c.leerDoc('existencias/talbot__p-tajin')
     v.ok('la venta que se estaba imprimiendo al apagarse no se perdió: la barra recuerda las 2 que siguen sin enviar, y su ticket no vuelve a la pantalla',
       !!pendientes.valor && (await lineasEnPantalla(page)) === 0, `${await barra(page)} · líneas en pantalla: ${await lineasEnPantalla(page)}`);
     await page.screenshot({ path: `${c.SALIDA}/sinred-sin-internet.png` });
+
+    // La pantalla del cliente de la segunda pantalla es otra ventana de esta misma computadora: no pasa
+    // por el servidor. La computadora se prendió sin internet y aun así abre (de la copia guardada) y
+    // sigue a la caja.
+    t0 = Date.now();
+    const cliente = await ctx.newPage();
+    await cliente.goto(`${red.origen}/caja/cliente.html`, { waitUntil: 'commit', timeout: 30000 }).catch(() => {});
+    const saludo = await cliente.waitForFunction(() => document.getElementById('aviso-titulo')?.textContent === '¡Bienvenido!', null, { timeout: 30000 }).then(() => true, () => false);
+    seg = (Date.now() - t0) / 1000;
+    v.ok(`la pantalla del cliente (segunda pantalla) abre sin internet en menos de ${TOPE_ABRIR_SIN_INTERNET_S} s, con la caja y quién atiende`,
+      saludo && seg < TOPE_ABRIR_SIN_INTERNET_S && (await cliente.textContent('#caja')) === 'Caja 1' && (await cliente.textContent('#atiende')) === 'Le atiende María',
+      `${seg.toFixed(1)} s · ${await cliente.textContent('#caja').catch(() => '')} · ${await cliente.textContent('#atiende').catch(() => '')}`);
+    await page.bringToFront();
 
     // ================================================================ sin wifi
     await red.poner('rechazar');
@@ -288,6 +356,11 @@ const vendidoTajin = async () => (await c.leerDoc('existencias/talbot__p-tajin')
     await page.waitForSelector('#ticket-cobrado:not([hidden])', { timeout: 10000 });
     const ms5 = Date.now() - t5;
     v.ok('sin wifi se sigue vendiendo al momento', ms5 < TOPE_VENTA_MS && /-0005$/.test(await folioCobrado(page)), `${ms5} ms · ${await folioCobrado(page)}`);
+    const gracias = await cliente.waitForSelector('#vista-gracias:not([hidden])', { timeout: 10000 }).then(() => true, () => false);
+    v.ok('y el cliente ve en su pantalla lo que pagó, sin internet', gracias && (await cliente.textContent('#g-total')) === '$5.65' && (await cliente.textContent('#g-pagos')) === 'Efectivo $5.65',
+      `${await cliente.textContent('#g-total').catch(() => '')} · ${await cliente.textContent('#g-pagos').catch(() => '')}`);
+    await cliente.close();
+    await page.bringToFront();
     const ticket5 = JSON.parse(Object.values(await delEquipo(page, 'aguila.pos.ticket.'))[0] ?? 'null');
     v.ok('(preparación) el equipo tenía guardado el ticket con su línea y el consecutivo en 4', Object.keys(antesDeCobrar).length === 2
       && Object.entries(antesDeCobrar).every(([k, texto]) => (k.includes('.folio.') ? texto === '4' : JSON.parse(texto).lineas.length === 1)) && ticket5?.lineas.length === 0, JSON.stringify(Object.keys(antesDeCobrar)));
@@ -463,6 +536,32 @@ const vendidoTajin = async () => (await c.leerDoc('existencias/talbot__p-tajin')
     v.ok('en «Enviando…», cuando el internet vuelve solo la caja termina de enviar sin que nadie la recargue y queda lista', !!sola.valor && !!cerrado2.valor,
       `${sola.segundos.toFixed(1)} s · ventas=${(await ventasEnServidor()).length} · tajín=${await vendidoTajin()} · turno=${(await c.leerDoc(`turnos/${turno2}`))?.estado}`);
     v.ok('y la caja queda libre, sin nada pendiente en la computadora', (await c.leerDoc('cajas/c1')).turnoActual === null && (await enElEquipo()).length === 0, (await enElEquipo()).join(' '));
+
+    // ================================================================ entrar sin internet
+    // Entrar (y abrir un turno) sí necesita internet. Con wifi pero sin internet la caja no se queda
+    // 40 s en «Entrando…»: pregunta si el servidor contesta y lo dice pronto. Al volver, se entra normal.
+    await red.poner('colgar');
+    t0 = Date.now();
+    await page.fill('#acceso-nip', c.EMPLEADA.nip);
+    const sinEntrar = await page.waitForFunction(() => /para entrar se necesita internet/.test(document.getElementById('acceso-mensaje')?.textContent ?? ''), null, { timeout: 60000 }).then(() => true, () => false);
+    seg = (Date.now() - t0) / 1000;
+    const libre = await page.waitForFunction(() => !document.getElementById('acceso-nip').disabled, null, { timeout: 3000 }).then(() => true, () => false);
+    v.ok(`entrar con wifi y sin internet: la caja dice que para entrar se necesita internet en menos de ${TOPE_ENTRAR_S} s, y vuelve a aceptar el NIP`,
+      sinEntrar && seg < TOPE_ENTRAR_S && libre, `${seg.toFixed(1)} s · ${await page.textContent('#acceso-mensaje')} · acepta el NIP: ${libre}`);
+    // Vuelve el internet y se intenta enseguida: Firestore todavía está esperando para reconectar, y
+    // aun así se entra al primer intento (la caja abre conexiones nuevas antes de darse por vencida).
+    await red.poner('bien');
+    t0 = Date.now();
+    await page.fill('#acceso-nip', c.EMPLEADA.nip);
+    const entra = await Promise.race([
+      page.waitForSelector('dialog[open] input', { timeout: 30000 }).then(() => 'fondo', () => 'nada'),
+      page.waitForSelector('#acceso-mensaje:not([hidden])', { timeout: 30000 }).then(() => 'mensaje', () => 'nada'),
+    ]);
+    seg = (Date.now() - t0) / 1000;
+    v.ok(`y recién vuelto el internet se entra al primer intento, en menos de ${TOPE_ENTRAR_S} s (pide el fondo para abrir el turno)`, entra === 'fondo' && seg < TOPE_ENTRAR_S,
+      `${seg.toFixed(1)} s · ${entra}${entra === 'mensaje' ? ` · ${await page.textContent('#acceso-mensaje')}` : ''}`);
+    await page.keyboard.press('Escape');
+    await esperarSinDialogo(page);
   } finally {
     await ctx.close().catch(() => {});
     await red.cerrar().catch(() => {});

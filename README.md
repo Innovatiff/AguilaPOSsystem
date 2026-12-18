@@ -465,14 +465,31 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
   receipt numbers are not repeated; a number can be skipped (it belonged to a
   ticket whose sale was never saved).
 
+- **The customer display on the second screen** is another window of the same
+  computer and does not go through the server: it opens from the saved copy
+  and follows the ticket with no internet. (A display on a *tablet* does go
+  through the server: it stops updating until the internet is back.)
+
 Still needs the internet: signing in with the PIN and opening (or resuming
 from the start screen) a shift, admin approvals unless the cashier is an
-admin, an admin closing someone else's shift, assigning a computer to a
-register, and the customer display on a tablet. Two things staff should know:
-the unsent tickets live in that browser, so **do not clear the browsing data
-of a register that still says "por enviar"**; and a power cut can still take
-what Windows had not written to disk in the last few seconds, so a battery
-backup (UPS) for the register computers and the router is worth having.
+admin (discounts, price changes, returns, free sales over the limit), an
+admin closing someone else's shift, assigning a computer to a register, and
+the customer display on a tablet. So during an outage **keep the open shift
+open**: a shift change or opening the store needs a connection for a minute
+(a phone hotspot is enough; after that it can drop again). None of these is
+left waiting on a dead connection: with wifi but no internet, signing in used
+to sit on "Entrando…" for 40 s per attempt and an approval froze its dialog
+for over a minute; now the register first asks whether the server answers
+(`servidorContesta`, on fresh connections the second time) and says "Sin
+conexión: para entrar se necesita internet" within 9 s, and an approval says
+so at once when the pill already shows "Sin conexión" (within 12 s
+otherwise).
+
+Two things staff should know: the unsent tickets live in that browser, so
+**do not clear the browsing data of a register that still says "por
+enviar"**; and a power cut can still take what Windows had not written to
+disk in the last few seconds, so a battery backup (UPS) for the register
+computers and the router is worth having.
 
 ### New product (unknown barcode)
 

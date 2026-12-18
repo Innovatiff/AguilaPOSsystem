@@ -21,7 +21,7 @@ import {
   observarConfigPos, observarCaja, observarTienda, observarTurno,
   turnosAbiertosDe, abrirTurno, cerrarTurno, leerTurnoCompleto,
   observarVentasDeTurno, observarMovimientosDeTurno, guardarVenta, registrarMovimiento, registrarEvento,
-  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj, estadoDeVenta, reconectarServidor, leerDeEquipo,
+  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj, estadoDeVenta, reconectarServidor, leerDeEquipo, servidorContesta,
 } from './pos-datos.js';
 import { configConDefectos, nombreDepartamento, nombreDeLinea } from './config-pos.js';
 import { movimientosDeVenta, cuentaDesdeConteo } from './inventario.js';
@@ -507,6 +507,27 @@ function ocupadoAcceso(ocupado, texto = tx('Entrar')) {
 
 const CREDENCIAL_INCORRECTA = new Set(['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-login-credentials', 'caja/nip-incorrecto']);
 
+/** Lo que se espera a que el servidor conteste antes de intentar entrar (con internet contesta en décimas de segundo). */
+const ESPERA_ENTRAR_MS = 5000;
+/** Y la segunda pregunta, ya con conexiones nuevas. */
+const ESPERA_ENTRAR_SEGUNDA_MS = 4000;
+
+/**
+ * Entrar pasa por el servidor: la cuenta, la caja y el turno. Con wifi pero sin internet las
+ * peticiones no fallan, se quedan esperando, y cada intento dejaba la caja 40 s en «Entrando…».
+ * Antes de intentarlo se pregunta si el servidor contesta. Si no contesta a la primera puede que
+ * el internet acabe de volver y Firestore siga esperando su turno para reconectar: se abren
+ * conexiones nuevas y se pregunta otra vez.
+ */
+async function servidorListoParaEntrar() {
+  const cajaId = estado.asignacion?.id;
+  if (!cajaId) return true; // sin caja asignada no hay a quién preguntar: que lo diga el intento de entrar
+  if (await servidorContesta(cajaId, ESPERA_ENTRAR_MS)) return true;
+  if (!navigator.onLine) return false;
+  await reconectarServidor().catch(() => {});
+  return servidorContesta(cajaId, ESPERA_ENTRAR_SEGUNDA_MS);
+}
+
 /** Entrar solo con el NIP: la clave de la caja dice de quién es (js/nip.js). */
 async function entrar() {
   if (entrando) return;
@@ -526,6 +547,7 @@ async function entrar() {
   ocupadoAcceso(true, tx('Entrando…'));
   let enVenta = false;
   try {
+    if (!await servidorListoParaEntrar()) throw fallo(tx('Sin conexión: para entrar se necesita internet.'));
     const { personal } = await iniciarSesionConNip(nip, clave);
     estado.personal = personal;
     enVenta = await prepararTurno(personal, nip);
@@ -2535,6 +2557,9 @@ async function asegurarAutorizacion(tipo, detalle) {
   return true;
 }
 
+/** Lo que se espera al servidor al autorizar (con internet tarda uno o dos segundos). */
+const ESPERA_AUTORIZACION_MS = 12000;
+
 function pedirAutorizacion(tipo, detalle) {
   const nip = h('input', { id: 'aut-nip', type: 'password', inputmode: 'none', autocomplete: 'off', maxlength: 6 });
   return abrirDialogo({
@@ -2553,15 +2578,23 @@ function pedirAutorizacion(tipo, detalle) {
     alPulsar: async (_valor, ctx) => {
       if (!esNIP(nip.value)) throw new Error(tx('Escribe el NIP de 6 dígitos del administrador.'));
       if (!claveCajaValida(local.leerClaveCaja())) throw new Error(tx('Esta caja todavía no tiene su clave: al cerrar el turno, un administrador debe configurarla otra vez («Asignar esta computadora a otra caja»).'));
-      if (!navigator.onLine) throw new Error(tx('Sin conexión: para autorizar se necesita internet.'));
+      // Autorizar pasa por el servidor. Si la caja ya sabe que no hay conexión (aunque haya wifi), lo dice
+      // al momento; y si el servidor no contesta, a los ESPERA_AUTORIZACION_MS (Firebase esperaría 30 s
+      // con el diálogo en «Comprobando…»).
+      if (!hayConexion()) throw new Error(tx('Sin conexión: para autorizar se necesita internet.'));
       ctx.error(tx('Comprobando…'), 'info');
+      let resultado;
       try {
-        const resultado = await autorizarComoAdmin({ nip: nip.value, claveCaja: local.leerClaveCaja(), tipo, turno: estado.turno, detalle });
-        ctx.cerrar(resultado);
+        resultado = await conTope(autorizarComoAdmin({ nip: nip.value, claveCaja: local.leerClaveCaja(), tipo, turno: estado.turno, detalle }), ESPERA_AUTORIZACION_MS);
       } catch (error) {
         nip.value = '';
         throw new Error(CREDENCIAL_INCORRECTA.has(String(error?.code ?? '')) ? tx('NIP incorrecto.') : mensajeDe(error));
       }
+      if (!resultado) {
+        nip.value = '';
+        throw new Error(tx('Sin conexión: para autorizar se necesita internet.'));
+      }
+      ctx.cerrar(resultado);
     },
   });
 }

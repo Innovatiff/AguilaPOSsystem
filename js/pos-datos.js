@@ -58,6 +58,18 @@ export function esperarEnvios(ms = null) {
 }
 
 /**
+ * ¿Contesta el servidor? Le pide un documento (el de la caja) con tope de tiempo. Cualquier
+ * respuesta suya vale, también «sin permiso»: lo que se pregunta es si hay con quién hablar.
+ * false si no hay conexión o si en `ms` no contestó (hay wifi pero no internet: las
+ * peticiones no fallan, se quedan esperando).
+ * @returns {Promise<boolean>}
+ */
+export function servidorContesta(cajaId, ms) {
+  const lectura = getDocFromServer(doc(db, 'cajas', String(cajaId))).then(() => true, (error) => error?.code !== 'unavailable');
+  return Promise.race([lectura, new Promise((listo) => { setTimeout(() => listo(false), ms); })]);
+}
+
+/**
  * Corta las conexiones de Firestore con el servidor y abre otras nuevas. Cuando el
  * internet vuelve solo después de un rato caído (hay wifi, nadie avisa), las
  * conexiones que estaban abiertas pueden quedarse mudas varios minutos antes de que
