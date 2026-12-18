@@ -25,6 +25,7 @@ import {
   CANAL_CLIENTE, SILENCIO_MS, GRACIAS_MS, ANTIGUEDAD_MAXIMA_MS, esEstadoValido,
   VENTANA_CAJA, RECORDAR_CAJA_MS, teclaParaCaja, centroFueraDe,
 } from './pantalla-cliente.js';
+import { protegerTeclado } from './teclado-caja.js';
 import { t, idioma, meridiano, IDIOMAS, CLAVE_IDIOMA } from './idioma.js';
 import { botonIdioma } from './boton-idioma.js';
 
@@ -354,6 +355,11 @@ window.addEventListener('message', (e) => {
   }
   pedirPantallaCompleta().catch(() => avisarACaja({ fallo: true }));
 });
+
+// Las teclas de función que el navegador se queda (F12, F1, F10…) y el menú del botón derecho tampoco
+// se abren aquí: le quitarían el teclado a la caja. Ver js/teclado-caja.js. En una tableta, o mientras
+// se configura, el menú se deja: hace falta para pegar el código.
+protegerTeclado(window, { sinMenu: () => !enTableta() && !configurando });
 
 // Si la pantalla tiene el teclado (se abrió con un toque, o alguien la tocó), lo que se teclee o
 // escanee es para la caja: se le pasa (a la que la abrió o, si no, por el canal), le devuelve el

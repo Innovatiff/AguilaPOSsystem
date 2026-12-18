@@ -227,5 +227,23 @@ describe('pantalla del cliente (js/pantalla-cliente.js)', () => {
       assert.equal(teclaParaCaja(null), null);
       assert.equal(teclaParaCaja({ key: 7 }), null);
     });
+
+    it('el teclado numérico con Bloq Num apagado pasa a la caja como números, no como flechas ni Supr', () => {
+      assert.deepEqual(teclaParaCaja({ key: 'End', code: 'Numpad1' }), { key: '1', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'ArrowDown', code: 'Numpad2' }), { key: '2', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'Clear', code: 'Numpad5' }), { key: '5', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'Insert', code: 'Numpad0', shiftKey: true }), { key: '0', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'Delete', code: 'NumpadDecimal' }), { key: '.', shiftKey: false });
+      // Con Bloq Num encendido, igual que siempre.
+      assert.deepEqual(teclaParaCaja({ key: '7', code: 'Numpad7' }), { key: '7', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'Enter', code: 'NumpadEnter' }), { key: 'Enter', shiftKey: false });
+      // Supr y las flechas de verdad siguen siendo Supr y flechas.
+      assert.deepEqual(teclaParaCaja({ key: 'Delete', code: 'Delete' }), { key: 'Delete', shiftKey: false });
+      assert.deepEqual(teclaParaCaja({ key: 'ArrowDown', code: 'ArrowDown' }), { key: 'ArrowDown', shiftKey: false });
+      assert.equal(teclaParaCaja({ key: 'End', code: 'End' }), null);
+      assert.equal(teclaParaCaja({ key: 'End', code: 'Numpad1', altKey: true }), null);
+      // Lo que la caja recibe ya traducido (sin `code`) pasa tal cual.
+      assert.deepEqual(teclaParaCaja({ tipo: 'tecla', key: '1', shiftKey: false }), { key: '1', shiftKey: false });
+    });
   });
 });

@@ -194,6 +194,8 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await tableta.waitForSelector('#btn-tableta:not([hidden])');
   v.ok('una tableta sin emparejar ofrece «Usar en una tableta»', /tableta/.test(await tableta.textContent('#aviso-texto')));
   await tableta.click('#btn-tableta');
+  v.ok('al emparejar la tableta se deja el menú de mantener pulsado (para pegar el código)',
+    await tableta.evaluate(() => document.getElementById('t-secreto').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))));
   await tableta.fill('#t-identificador', c.EMPLEADA.correo);
   await tableta.fill('#t-secreto', c.EMPLEADA.nip);
   await tableta.click('#t-entrar');

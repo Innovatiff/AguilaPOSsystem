@@ -32,6 +32,7 @@
 import { formatearMonto, formatearPorcentaje, redondearEfectivo, nombreMetodo, textoPesoDeLinea, porUnidadDePeso, pesoDeLinea } from './ticket.js';
 import { t, idioma, traducirTexto } from './idioma.js';
 import { nombreDeLinea } from './config-pos.js';
+import { caracterDeNumerico } from './teclado-caja.js';
 
 export const CANAL_CLIENTE = 'aguila-pantalla-cliente';
 export const LATIDO_MS = 4000;
@@ -117,6 +118,8 @@ const TECLAS_DE_CAJA = new Set(['Enter', 'Backspace', 'Escape', 'Delete', 'Arrow
  */
 export function teclaParaCaja(evento) {
   if (!evento || evento.isComposing || evento.ctrlKey || evento.altKey || evento.metaKey) return null;
+  const numerico = caracterDeNumerico(evento); // teclado numérico con Bloq Num apagado: su número
+  if (numerico !== null) return { key: numerico, shiftKey: false };
   const tecla = evento.key;
   if (typeof tecla !== 'string' || tecla === '') return null;
   if ([...tecla].length === 1 || TECLAS_DE_CAJA.has(tecla)) return { key: tecla, shiftKey: !!evento.shiftKey };

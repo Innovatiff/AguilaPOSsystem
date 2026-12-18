@@ -54,6 +54,7 @@ import {
   VENTANA_CAJA, VENTANA_CLIENTE, CLAVE_ABRIR_SOLA, ESPERA_PRESENCIA_MS, INTENTOS_COMPLETA, centroFueraDe,
   abrirSolaActivada, elegirPantallaCliente, rasgosVentanaCliente, teclaParaCaja,
 } from './pantalla-cliente.js';
+import { protegerTeclado } from './teclado-caja.js';
 import { hayTableta, actualizarPantalla } from './pantalla-remota.js';
 // En este archivo «t» es el ticket en muchas funciones: la traducción se llama tx().
 // Lo que se guarda (movimientos en vivo) va siempre en español, con tEs() y las
@@ -1512,14 +1513,11 @@ function borrarEnCampo(campo) {
 }
 
 /**
- * Una tecla que le llegó a la pantalla del cliente (tenía el teclado): se
- * procesa aquí como si se hubiera tecleado en la caja, para que no se pierda
- * nada de lo escaneado. El keydown va al campo con el foco (la venta escucha
- * en la página) y, si nadie lo atendió, se hace lo que haría el navegador.
+ * Entrega una tecla ({ key, shiftKey }) como si se hubiera tecleado en la caja: el
+ * keydown va al campo con el foco (la venta escucha en la página) y, si nadie lo
+ * atendió, se hace lo que haría el navegador (escribir en el campo, Enter, Esc).
  */
-function teclaDeLaPantalla(datos) {
-  const tecla = teclaParaCaja(datos);
-  if (!tecla) return;
+function entregarTecla(tecla) {
   const destino = document.activeElement instanceof HTMLElement ? document.activeElement : document.body;
   const evento = new KeyboardEvent('keydown', { key: tecla.key, shiftKey: tecla.shiftKey, bubbles: true, cancelable: true });
   destino.dispatchEvent(evento);
@@ -1534,6 +1532,22 @@ function teclaDeLaPantalla(datos) {
     [...document.querySelectorAll('dialog[open]')].at(-1)?.dispatchEvent(new Event('cancel', { cancelable: true }));
   }
 }
+
+/**
+ * Una tecla que le llegó a la pantalla del cliente (tenía el teclado): se
+ * procesa aquí como si se hubiera tecleado en la caja, para que no se pierda
+ * nada de lo escaneado.
+ */
+function teclaDeLaPantalla(datos) {
+  const tecla = teclaParaCaja(datos);
+  if (tecla) entregarTecla(tecla);
+}
+
+// Las teclas de función que el navegador se queda (F12 abre las herramientas de desarrollo, F1 la
+// ayuda, F10 el menú…) no le quitan el teclado a la caja, y el teclado numérico vale también con
+// Bloq Num apagado: ver js/teclado-caja.js. Desde que carga la página, en todas sus pantallas. El
+// menú del botón derecho solo queda al configurar la computadora (para pegar el código de la caja).
+protegerTeclado(window, { entregar: entregarTecla, sinMenu: () => estado.pantalla !== 'configurar' });
 
 /**
  * El escáner escribe en la ventana que tiene el teclado. Si la caja lo pierde

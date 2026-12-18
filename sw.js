@@ -161,6 +161,7 @@ const CASCARA = [
   'js/recepciones.js',
   'js/recibo.js',
   'js/solicitudes.js',
+  'js/teclado-caja.js',
   'js/ticket.js',
   'js/traducir-pagina.js',
   'js/turnos.js',

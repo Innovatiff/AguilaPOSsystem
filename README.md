@@ -631,6 +631,26 @@ passes on what is typed or scanned to the register and gives the keyboard
 back; if another window takes it, the register shows "La caja no tiene el
 teclado: toca la pantalla de la caja antes de escanear." until it is touched.
 
+Keys that the browser would keep for itself no longer take the keyboard away
+(`js/teclado-caja.js`, on the register and on the customer display): **F12**
+(it opened Chrome's developer tools in another window, right next to F10 =
+Cobrar), F1 (browser help), F3, F6, F7 and F10 are cancelled before the
+browser sees them; the register's own F1–F10 keep working. F5 (reload) and
+F11 (full screen) are left alone, and so is anything with Ctrl, Alt or the
+Windows key (Ctrl+Shift+I still opens the developer tools on purpose). The
+right-click menu (on a touch screen it appears on a long press) does not open
+on the register or the display, except while setting up the computer or
+pairing a tablet, where it is needed to paste the code. What a page cannot
+stop: the Windows key, a tap on the taskbar or on another program, and
+pop-ups from Windows or other programs. For those the banner above stays.
+
+**Number pad.** The number pad on the right of the keyboard works with Num
+Lock on or off. With Num Lock off Windows sends its keys as End, arrows,
+Page Down, Delete…: before, the digits did nothing, 2 and 8 moved the
+selected line and the decimal point (Delete) voided a line. The register now
+reads which physical key it was and types its digit. The real arrow keys and
+the real Delete key work as always.
+
 On computers managed by IT, the Chrome or Edge policy
 `AutomaticFullscreenAllowedForUrls` with the site's address lets the display
 go full screen as soon as it opens, without waiting for a key press.

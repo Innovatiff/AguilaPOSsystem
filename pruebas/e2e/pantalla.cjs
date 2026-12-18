@@ -137,6 +137,22 @@ async function salirDePantallaCompleta(cliente) {
     (await page.textContent('#tot-total')) === '$5.64' && (await cliente.textContent('#t-total')) === '$5.64', await page.textContent('#tot-total'));
   v.ok('le devuelve el teclado a la caja sin abrir otra ventana ni recargarla',
     ctx.pages().length === 2 && /\/caja\/$/.test(page.url()) && (await page.textContent('#entrada-texto')) === '');
+  // El teclado numérico con Bloq Num apagado (Playwright lo manda así: Numpad2 es «ArrowDown» y el punto no trae
+  // carácter) llega a la caja como números: antes el 2 movía la selección y el punto (Supr) anulaba la línea.
+  for (const tecla of ['Numpad4', 'Numpad2', 'NumpadDecimal']) await cliente.keyboard.press(tecla);
+  await page.waitForFunction(() => document.getElementById('entrada-texto')?.textContent === '42.', null, { timeout: 10000 }).catch(() => {});
+  v.ok('el teclado numérico (Bloq Num apagado) tecleado con la pantalla del cliente activa llega a la caja como números',
+    (await page.textContent('#entrada-texto')) === '42.' && (await page.locator('#ticket-lineas .linea').count()) === 1, await page.textContent('#entrada-texto'));
+  await cliente.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('entrada-texto')?.textContent === '', null, { timeout: 10000 });
+  // F12 en la pantalla del cliente: se cancela (el navegador no abre las herramientas de desarrollo) y no pasa a la caja.
+  const f12 = cliente.evaluate(() => new Promise((listo) => {
+    window.addEventListener('keydown', (e) => setTimeout(() => listo(e.defaultPrevented), 0), { once: true, capture: true });
+  }));
+  await cliente.keyboard.press('F12');
+  v.ok('F12 en la pantalla del cliente no llega al navegador ni a la caja', (await f12) === true && (await page.locator('dialog[open]').count()) === 0 && (await page.textContent('#entrada-texto')) === '');
+  v.ok('y ahí tampoco se abre el menú del botón derecho',
+    await cliente.evaluate(() => !document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))));
 
   // ---- 4) Si sale de pantalla completa, la siguiente tecla de la caja la regresa
   await salirDePantallaCompleta(cliente);
