@@ -12,6 +12,8 @@ import {
   getDocs,
   getDocFromServer,
   getDocsFromServer,
+  getDocFromCache,
+  leerPronto,
   setDoc,
   updateDoc,
   collection,
@@ -24,6 +26,8 @@ import {
   serverTimestamp,
   Timestamp,
   waitForPendingWrites,
+  disableNetwork,
+  enableNetwork,
   autenticacionSecundaria,
   signInWithEmailAndPassword,
   signOut,
@@ -51,6 +55,22 @@ export function esperarEnvios(ms = null) {
   const listo = waitForPendingWrites(db).then(() => true, () => true); // rechaza solo si cambia el usuario: ya no es su cola
   if (ms === null) return listo;
   return Promise.race([listo, new Promise((resolver) => { setTimeout(() => resolver(false), ms); })]);
+}
+
+/**
+ * Corta las conexiones de Firestore con el servidor y abre otras nuevas. Cuando el
+ * internet vuelve solo después de un rato caído (hay wifi, nadie avisa), las
+ * conexiones que estaban abiertas pueden quedarse mudas varios minutos antes de que
+ * el navegador las dé por muertas, y la cola no se envía mientras tanto (medido: más
+ * de 4 minutos). Lo que está en cola no se toca: sigue guardado en el equipo y sale
+ * por la conexión nueva.
+ */
+export async function reconectarServidor() {
+  try {
+    await disableNetwork(db);
+  } finally {
+    await enableNetwork(db);
+  }
 }
 
 /**
@@ -141,10 +161,13 @@ export function editarCaja(id, { nombre, numero, tienda, activo }, usuario) {
   });
 }
 
-/** Una caja; con `servidor` exige leerla del servidor (falla sin conexión). */
-export async function leerCaja(id, { servidor = false } = {}) {
+/**
+ * Una caja; con `servidor` exige leerla del servidor (falla sin conexión); con `pronto`,
+ * si el servidor tarda en contestar vale la copia guardada en el equipo (leerPronto).
+ */
+export async function leerCaja(id, { servidor = false, pronto = false } = {}) {
   const ref = doc(db, 'cajas', id);
-  const d = servidor ? await getDocFromServer(ref) : await getDoc(ref);
+  const d = servidor ? await getDocFromServer(ref) : pronto ? await leerPronto(ref) : await getDoc(ref);
   return d.exists() ? conId(d) : null;
 }
 
@@ -159,8 +182,10 @@ export async function leerTienda(id) {
   return d.exists() ? conId(d) : null;
 }
 
-export async function leerTurno(id) {
-  const d = await getDoc(doc(db, 'turnos', id));
+/** Un turno; con `pronto`, si el servidor tarda en contestar vale la copia guardada en el equipo. */
+export async function leerTurno(id, { pronto = false } = {}) {
+  const ref = doc(db, 'turnos', id);
+  const d = pronto ? await leerPronto(ref) : await getDoc(ref);
   return d.exists() ? conId(d) : null;
 }
 
@@ -334,9 +359,12 @@ export async function leerTurnoCompleto(turnoId, { servidor = false } = {}) {
 /**
  * Guarda una venta. No espera al servidor: la escritura entra en la cola local
  * al instante (funciona sin conexión) y `promesa` avisa si el servidor la rechaza.
+ * `id` es el del ticket que se cobra: un ticket solo puede dar una venta (si la
+ * caja se apaga al cobrar y el ticket reaparece, se sabe que ya está cobrado, y
+ * cobrarlo dos veces no crea dos ventas: las reglas no dejan modificar una venta).
  */
-export function guardarVenta(venta) {
-  const ref = doc(collection(db, 'ventas'));
+export function guardarVenta(venta, id = null) {
+  const ref = id ? doc(db, 'ventas', id) : doc(collection(db, 'ventas'));
   const promesa = confirmarEscritura(setDoc(ref, { ...venta, registradoEn: serverTimestamp() }), async () => {
     const d = await getDocFromServer(ref);
     return d.exists() && d.data().folio === venta.folio;
@@ -344,7 +372,55 @@ export function guardarVenta(venta) {
   return { id: ref.id, promesa };
 }
 
-/** Retiro, entrada, pago desde caja, apertura de cajón o ticket cancelado. */
+/**
+ * Lee un documento de la copia de este equipo, sin tocar la red (null si no está).
+ * Sirve también de barrera: el SDK atiende escrituras y lecturas en orden, así que
+ * cuando esta lectura contesta, todo lo que se mandó escribir antes ya está en la
+ * base local del navegador (en el disco del equipo), o no se pudo guardar. Hasta
+ * entonces una venta recién cobrada solo existe en la memoria de la página.
+ */
+export async function leerDeEquipo(coleccion, id) {
+  try {
+    const d = await getDocFromCache(doc(db, coleccion, id));
+    return d.exists() ? conId(d) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ¿Qué fue de una venta que guardó esta caja? 'pendiente': sigue en cola, sin
+ * enviar; 'confirmada': el servidor la tiene; 'rechazada': ni está en cola ni la
+ * tiene el servidor; 'no-se-sabe': no está en la copia local y no hay conexión
+ * para preguntar. Primero mira la copia local (no necesita red).
+ * @returns {Promise<'pendiente'|'confirmada'|'rechazada'|'no-se-sabe'>}
+ */
+export async function estadoDeVenta(id) {
+  const ref = doc(db, 'ventas', id);
+  const enLaCopia = async () => {
+    try {
+      const guardada = await getDocFromCache(ref);
+      if (guardada.exists()) return guardada.metadata.hasPendingWrites ? 'pendiente' : 'confirmada';
+    } catch {
+      // no está en la copia local
+    }
+    return null;
+  };
+  const local = await enLaCopia();
+  if (local) return local;
+  let delServidor;
+  try {
+    delServidor = (await getDocFromServer(ref)).exists() ? 'confirmada' : 'rechazada';
+  } catch (error) {
+    // Las reglas no dejan leer una venta que no existe: «sin permiso» quiere decir que no está.
+    delServidor = error?.code === 'permission-denied' ? 'rechazada' : 'no-se-sabe';
+  }
+  if (delServidor === 'confirmada') return delServidor;
+  // Mientras se le preguntaba al servidor (sin internet puede tardar mucho) el ticket pudo
+  // cobrarse: entonces la venta está en la copia local, por enviar, y eso es lo que vale.
+  return (await enLaCopia()) ?? delServidor;
+}
+
 /**
  * Movimientos en vivo (eventos/): cada acción de la caja conforme ocurre, a
  * nombre de quien la hace. Alimentan la página «Movimientos en vivo» y el
@@ -442,6 +518,7 @@ export function observarCancelacionesEntre(desde, hasta, alCambiar, alFallar) {
   }, alFallar);
 }
 
+/** Retiro, entrada, pago desde caja, apertura de cajón o ticket cancelado. */
 export function registrarMovimiento({ turno, personal, tipo, importeCentavos = 0, motivo = null }) {
   const ref = doc(collection(db, 'movimientosCaja'));
   const datos = {

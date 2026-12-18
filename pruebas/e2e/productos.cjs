@@ -164,7 +164,7 @@ async function sembrar() {
     return { activo: !!reg.active, claves, configEnCache: !!config, esquemaEnCache: !!esquema, vendorEnCache: !!vendor };
   });
   v.ok('service worker activo con caché versionada', sw.activo && sw.claves.some((clave) => clave.startsWith('catalogo-aguila-')), JSON.stringify(sw.claves));
-  v.ok('config.js no está en la caché; la cáscara sí', !sw.configEnCache && sw.esquemaEnCache && sw.vendorEnCache);
+  v.ok('la cáscara está en la caché, y también config.js (sin él la app no arranca sin internet)', sw.configEnCache && sw.esquemaEnCache && sw.vendorEnCache, JSON.stringify(sw));
   const manifiesto = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
   v.ok('manifest instalable del back office: «Águila POS · Back office», abre en el inicio, 3 íconos',
     manifiesto.name === 'Águila POS · Back office' && manifiesto.short_name === 'Águila POS' && manifiesto.start_url === 'index.html' && manifiesto.icons.length === 3,

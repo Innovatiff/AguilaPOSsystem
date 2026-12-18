@@ -7,7 +7,9 @@
  *  - el verificador del NIP de la cajera para desbloquear sin conexión
  *    (hash PBKDF2, nunca el NIP; ver js/verificador.js);
  *  - la clave de caja (secretos/caja) que guarda el administrador al
- *    configurar el equipo: con ella basta el NIP para entrar (js/nip.js).
+ *    configurar el equipo: con ella basta el NIP para entrar (js/nip.js);
+ *  - lo que cada venta saca de las existencias y todavía no se ha mandado
+ *    (se manda cuando el servidor ya tiene la venta; sin internet, espera aquí).
  * Todo va envuelto en try/catch: sin almacenamiento la caja sigue vendiendo.
  */
 const PREFIJO = 'aguila.pos.';
@@ -77,6 +79,16 @@ export function tomarNumero(cajaId, dia) {
   return numero;
 }
 
+/**
+ * El consecutivo nunca se queda por debajo de lo que ya se vendió hoy en esta caja.
+ * Si la computadora se apaga de golpe (un apagón), el navegador puede no haber
+ * guardado todavía el último consecutivo: sin esto, al prender se repetirían folios.
+ */
+export function asegurarNumero(cajaId, dia, minimo) {
+  if (!Number.isInteger(minimo) || minimo <= (Number(leer(`folio.${cajaId}.${dia}`, 0)) || 0)) return;
+  guardar(`folio.${cajaId}.${dia}`, minimo);
+}
+
 // ------------------------------------------------------------- ticket en curso y en espera
 
 export const leerTicket = (cajaId) => leer(`ticket.${cajaId}`);
@@ -93,3 +105,21 @@ export const borrarEspera = (cajaId) => borrar(`espera.${cajaId}`);
 export const leerVerificador = (cajaId) => leer(`verificador.${cajaId}`);
 export const guardarVerificador = (cajaId, datos) => guardar(`verificador.${cajaId}`, datos);
 export const borrarVerificador = (cajaId) => borrar(`verificador.${cajaId}`);
+
+// ------------------------------------------------------------- salidas de existencias por enviar
+
+/** Tope de la lista: si nadie las reclama (una cuenta que ya no entra en este equipo), las más viejas se descartan. */
+export const MAXIMO_SALIDAS = 500;
+/** @returns {Array<{venta: string, usuario: string, tienda: string, tipo: string, cuando: number, movimientos: Array<{producto: string, linea: number, cantidad: number}>}>} */
+export function leerSalidas(cajaId) {
+  const lista = leer(`salidas.${cajaId}`, []);
+  return Array.isArray(lista) ? lista : [];
+}
+/** @returns {boolean} false si el equipo no dejó guardar */
+export function guardarSalidas(cajaId, lista) {
+  if (lista.length === 0) {
+    borrar(`salidas.${cajaId}`);
+    return true;
+  }
+  return guardar(`salidas.${cajaId}`, lista.slice(-MAXIMO_SALIDAS));
+}

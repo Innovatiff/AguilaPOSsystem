@@ -21,7 +21,7 @@ import {
   observarConfigPos, observarCaja, observarTienda, observarTurno,
   turnosAbiertosDe, abrirTurno, cerrarTurno, leerTurnoCompleto,
   observarVentasDeTurno, observarMovimientosDeTurno, guardarVenta, registrarMovimiento, registrarEvento,
-  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj,
+  comprobarSecretoEnServidor, autorizarComoAdmin, esperarEnvios, desfaseReloj, estadoDeVenta, reconectarServidor, leerDeEquipo,
 } from './pos-datos.js';
 import { configConDefectos, nombreDepartamento, nombreDeLinea } from './config-pos.js';
 import { movimientosDeVenta, cuentaDesdeConteo } from './inventario.js';
@@ -48,7 +48,7 @@ import { normalizarUPC } from './upca.js';
 import { pedirAlta } from './solicitudes.js';
 import { palabras } from './esquema.js';
 import { centavosDesdeTexto } from './precios.js';
-import { esNIP } from './identidad.js';
+import { esNIP, usuarioDe } from './identidad.js';
 import {
   CANAL_CLIENTE, LATIDO_MS, RETRASO_TABLETA_MS, REVISAR_TABLETA_MS, estadoCliente,
   VENTANA_CAJA, VENTANA_CLIENTE, CLAVE_ABRIR_SOLA, ESPERA_PRESENCIA_MS, INTENTOS_COMPLETA, centroFueraDe,
@@ -84,6 +84,8 @@ const estado = {
   ventas: [],
   movimientos: [],
   pendientes: 0,
+  sinServidorDesde: null, // desde cuándo las ventas del turno salen de la copia local (null: el servidor contesta)
+  sinAvanceDesde: null, // desde cuándo hay ventas por enviar sin que se envíe ninguna (null: nada por enviar)
   ticket: null,
   seleccion: null,
   resaltar: null,
@@ -146,6 +148,29 @@ function imprimirSeguro(nodos) {
   }
 }
 
+/** Tope de espera a que lo recién registrado quede en el disco del equipo (suele tardar centésimas de segundo). */
+const ESPERA_DISCO_MS = 2000;
+
+/** Espera a `promesa` como mucho `ms`; si no llega a tiempo, `tarde`. */
+function conTope(promesa, ms, tarde = null) {
+  return Promise.race([promesa, new Promise((listo) => {
+    setTimeout(() => listo(tarde), ms);
+  })]);
+}
+
+/**
+ * Una venta o un retiro recién registrados tienen que estar en el disco de la
+ * computadora ANTES de imprimir: mientras el diálogo de impresión está abierto la
+ * página no avanza, y si en ese rato se cierra el navegador o se apaga el equipo,
+ * lo que solo estaba en la memoria se pierde (aunque el cliente ya haya pagado).
+ * Con el registro en el disco, se envía al servidor cuando la caja vuelva a abrir.
+ * @returns {Promise<boolean|null>} true: guardado · false: el equipo no pudo guardarlo ·
+ *   null: no contestó a tiempo (se sigue igual: esperar más detendría la fila)
+ */
+function enDisco(coleccion, id) {
+  return conTope(leerDeEquipo(coleccion, id).then((guardado) => guardado !== null), ESPERA_DISCO_MS);
+}
+
 let cola = Promise.resolve();
 /** Las acciones de la caja se ejecutan en orden (un escaneo no se adelanta a otro). */
 function encolar(tarea) {
@@ -194,8 +219,50 @@ function pintarBarra() {
   pintarBascula();
 }
 
+/** Lo que tarda la barra en decir «Sin conexión» cuando hay wifi pero el servidor no contesta. */
+const GRACIA_SIN_SERVIDOR_MS = 3000;
+/** Una venta se confirma en menos de un segundo: si en este tiempo no se envía ninguna, no hay conexión. */
+const ESPERA_ENVIO_MS = 8000;
+
+/**
+ * ¿Hay conexión de verdad? navigator.onLine solo dice si hay wifi o cable: con el
+ * módem prendido y el internet caído sigue en true, y la barra decía «Enviando 3…»
+ * durante horas. Dos señales de que el servidor no contesta:
+ *  - las ventas del turno (se leen en vivo) llevan un rato saliendo de la copia local
+ *    (`sinServidorDesde`); la espera evita el parpadeo al abrir, que siempre empieza
+ *    por la copia local;
+ *  - hay ventas por enviar y en ESPERA_ENVIO_MS no se ha enviado ninguna
+ *    (`sinAvanceDesde`): con la caja ya abierta, Firestore puede tardar más de un
+ *    minuto en darse cuenta de que la conexión que tenía se quedó muda.
+ */
+function hayConexion() {
+  if (!navigator.onLine) return false;
+  if (estado.pantalla !== 'venta') return true;
+  const ahora = Date.now();
+  if (estado.sinServidorDesde !== null && ahora - estado.sinServidorDesde >= GRACIA_SIN_SERVIDOR_MS) return false;
+  return !(estado.pendientes > 0 && estado.sinAvanceDesde !== null && ahora - estado.sinAvanceDesde >= ESPERA_ENVIO_MS);
+}
+
+/** Con algo por enviar y sin que se envíe nada en este tiempo, se abren conexiones nuevas con el servidor (y se repite). */
+const REINTENTO_ENVIO_MS = 30000;
+let ultimoReintento = 0;
+
+/**
+ * Si hay ventas por enviar y no avanza ninguna, cada REINTENTO_ENVIO_MS se le pide a
+ * Firestore que abra conexiones nuevas (reconectarServidor): así, cuando el internet
+ * vuelve, lo pendiente sale en medio minuto aunque nadie recargue la caja. Sin wifi no
+ * hace falta: el navegador avisa cuando vuelve y Firestore reconecta solo.
+ */
+function vigilarEnvios() {
+  if (estado.pantalla !== 'venta' || !navigator.onLine || estado.pendientes === 0 || estado.sinAvanceDesde === null) return;
+  const ahora = Date.now();
+  if (ahora - Math.max(estado.sinAvanceDesde, ultimoReintento) < REINTENTO_ENVIO_MS) return;
+  ultimoReintento = ahora;
+  reconectarServidor().catch((error) => console.warn('No se pudo reabrir la conexión con el servidor', error?.code ?? error));
+}
+
 function pintarRed() {
-  const enLinea = navigator.onLine;
+  const enLinea = hayConexion();
   const pendientes = estado.pantalla === 'venta' ? estado.pendientes : 0;
   let clave = 'en-linea';
   let texto = tx('En línea');
@@ -206,8 +273,9 @@ function pintarRed() {
     clave = 'enviando';
     texto = tx('Enviando {n}…', { n: pendientes });
   }
-  $('barra-estado').dataset.estado = clave;
-  $('barra-estado-texto').textContent = texto;
+  // Se llama cada segundo (tic): solo se toca la pantalla si cambió algo.
+  if ($('barra-estado').dataset.estado !== clave) $('barra-estado').dataset.estado = clave;
+  if ($('barra-estado-texto').textContent !== texto) $('barra-estado-texto').textContent = texto;
 }
 
 const formatoFechaLarga = new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -230,6 +298,8 @@ function tic() {
   vigilarReloj();
   vigilarTeclado();
   pintarBotonCliente(); // por si cerraron la ventana de la pantalla del cliente
+  pintarRed(); // «Sin conexión» aparece al cumplirse la espera, sin que llegue otro aviso
+  vigilarEnvios();
 }
 
 /** Date.now() − performance.now(): no cambia mientras nadie mueva el reloj de la computadora. */
@@ -601,10 +671,18 @@ async function iniciarVenta(turno, { bloqueada = false } = {}) {
     estado.turno = t;
     if (t.estado === 'cerrado' && !meta.pendiente) turnoCerradoFuera();
   }, fallaListener(tx('el turno'))));
-  s.push(observarVentasDeTurno(turno.id, yo, (ventas, { pendientes }) => {
+  s.push(observarVentasDeTurno(turno.id, yo, (ventas, { pendientes, desdeCache }) => {
+    const antes = estado.pendientes;
+    const seEnviaron = antes > 0 && pendientes === 0;
     estado.ventas = ventas;
     estado.pendientes = pendientes;
+    asegurarFolio(ventas);
+    if (!desdeCache) estado.sinServidorDesde = null;
+    else estado.sinServidorDesde ??= Date.now();
+    if (pendientes === 0) estado.sinAvanceDesde = null;
+    else if (pendientes < antes || estado.sinAvanceDesde === null) estado.sinAvanceDesde = Date.now();
     pintarRed();
+    if (seEnviaron) revisarSalidas(); // volvió la conexión: salen las existencias de lo vendido antes de recargar
   }, fallaListener(tx('las ventas del turno'))));
   s.push(observarMovimientosDeTurno(turno.id, yo, (movimientos) => {
     estado.movimientos = movimientos;
@@ -627,7 +705,45 @@ async function iniciarVenta(turno, { bloqueada = false } = {}) {
   pintarTicket();
   pintarEntrada();
   revisarTableta();
+  revisarSalidas();
+  revisarTicketGuardado();
   if (bloqueada) bloquear();
+}
+
+/** El consecutivo del día no se queda por detrás de lo ya vendido en este turno (ver local.asegurarNumero). */
+function asegurarFolio(ventas) {
+  const turno = estado.turno;
+  if (!turno) return;
+  const hoy = claveDia();
+  let mayor = 0;
+  for (const v of ventas) {
+    if (v.dia === hoy && v.caja === turno.caja && v.numero > mayor) mayor = v.numero;
+  }
+  if (mayor) local.asegurarNumero(turno.caja, hoy, mayor);
+}
+
+/**
+ * Al abrir la caja: ¿el ticket que quedó guardado en el equipo ya estaba cobrado? Pasa
+ * si la computadora se apagó justo al cobrar (la venta ya estaba en el disco y el
+ * ticket aún no se había quitado) o si se apagó de golpe y el navegador no alcanzó a
+ * guardar que el ticket se cerró. La venta lleva el id de su ticket: basta buscarla.
+ */
+async function revisarTicketGuardado() {
+  const t = estado.ticket;
+  if (!t?.lineas.length) return;
+  const venta = await leerDeEquipo('ventas', t.id);
+  if (venta && estado.ticket === t) soltarTicketCobrado(venta);
+}
+
+/** El ticket en pantalla ya está cobrado: se quita (no se cobra dos veces) y queda a la vista su venta, para reimprimir el recibo. */
+function soltarTicketCobrado(venta) {
+  estado.ticket = nuevoTicket();
+  estado.seleccion = null;
+  estado.ultimaVenta = venta;
+  cambio();
+  mostrarCobrado(venta);
+  pintarEntrada();
+  avisar(tx('El ticket que estaba en pantalla ya se había cobrado ({folio}): no se cobra otra vez. Si falta el recibo, reimprímelo.', { folio: venta.folio }), 'info', 0);
 }
 
 function detenerVenta() {
@@ -646,6 +762,8 @@ function detenerVenta() {
   estado.ventas = [];
   estado.movimientos = [];
   estado.pendientes = 0;
+  estado.sinServidorDesde = null;
+  estado.sinAvanceDesde = null;
   estado.sugerencias = [];
   document.getElementById('dlg-bloqueo')?.remove();
   estado.bloqueada = false;
@@ -687,17 +805,25 @@ async function salir({ turnoCerrado = false, mensaje = null, tipo = 'info' } = {
  * Nadie pierde nada esperando: sin conexión tampoco se puede abrir un turno.
  */
 async function esperarEnviosAntesDeSalir() {
-  if (!auth.currentUser || await esperarEnvios(1500)) return;
-  mostrar('acceso');
-  const a = estado.asignacion;
-  if (a) {
-    $('acceso-caja').textContent = a.nombre;
-    $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
+  if (!auth.currentUser) return;
+  if (!await esperarEnvios(1500)) {
+    mostrar('acceso');
+    const a = estado.asignacion;
+    if (a) {
+      $('acceso-caja').textContent = a.nombre;
+      $('acceso-tienda').textContent = a.tiendaNombre ?? a.tienda;
+    }
+    ocupadoAcceso(true, tx('Enviando…'));
+    estadoAcceso(tx('Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.'), 'enviando');
+    // Mientras no termine de enviarse, cada rato se abren conexiones nuevas (ver vigilarEnvios).
+    while (!await esperarEnvios(REINTENTO_ENVIO_MS)) {
+      if (navigator.onLine) await reconectarServidor().catch(() => {});
+    }
+    estadoAcceso(null);
   }
-  ocupadoAcceso(true, tx('Enviando…'));
-  estadoAcceso(tx('Quedan ventas o movimientos por enviar al servidor (no hay internet). No apagues ni cierres esta computadora y revisa la conexión: en cuanto se envíen, la caja queda lista para entrar.'), 'enviando');
-  await esperarEnvios();
-  estadoAcceso(null);
+  // El servidor ya tiene las ventas: lo que sacaron de las existencias se manda ahora, con esta misma sesión.
+  await revisarSalidas();
+  await esperarEnvios(4000);
 }
 
 /** El turno se cerró desde otro lugar (un administrador, desde el back office o desde otra caja). */
@@ -2599,6 +2725,11 @@ async function cancelarTicket() {
 async function cobrarTicket() {
   const t = estado.ticket;
   if (t.lineas.length === 0) return;
+  const cobrada = estado.ventas.find((v) => v.id === t.id);
+  if (cobrada) {
+    soltarTicketCobrado(cobrada);
+    return;
+  }
   await exigirRelojBien();
   const calculo = calcular();
   const devolucion = t.modo === 'devolucion';
@@ -2626,10 +2757,10 @@ async function cobrarTicket() {
     const seguro = await confirmar({ titulo: tx('Ticket sin importe'), texto: tx('El total es $0.00. ¿Registrar el ticket así?'), aceptar: tx('Registrar') });
     if (!seguro) return;
   }
-  finalizarVenta(calculo, pagos);
+  await finalizarVenta(calculo, pagos);
 }
 
-function finalizarVenta(calculo, pagos) {
+async function finalizarVenta(calculo, pagos) {
   const t = estado.ticket;
   const turno = estado.turno;
   const tipo = t.modo === 'devolucion' ? 'devolucion' : 'venta';
@@ -2662,17 +2793,28 @@ function finalizarVenta(calculo, pagos) {
     console.error('Venta no válida', errores, venta);
     throw fallo(tx('No se pudo registrar el ticket ({error}). Avisa a un administrador.', { error: errores[0] }));
   }
-  const { id, promesa } = guardarVenta(venta);
+  const { id, promesa } = guardarVenta(venta, t.id);
+  promesa.catch(() => {}); // el aviso de un rechazo se pone abajo, ya sabiendo si el equipo guardó la venta
+  const salidaAnotada = moverExistencias(id, venta, promesa);
+  eventosDeCobro(venta, t);
+  // El recibo sale cuando la venta (y lo que saca de las existencias) ya está en el disco de la
+  // computadora: ver enDisco. Hasta entonces el ticket sigue en pantalla: si el equipo no pudo
+  // guardarla no hay recibo ni se pierde el ticket, se cobra otra vez (la venta lleva el id del
+  // ticket: no se duplica).
+  const [guardada] = await Promise.all([enDisco('ventas', id), conTope(salidaAnotada, ESPERA_DISCO_MS)]);
+  if (guardada === false) {
+    throw fallo(tx('No se pudo guardar el ticket en esta computadora. Cóbralo otra vez; si se repite, avisa a un administrador.'));
+  }
   promesa.catch((error) => {
     console.error(error);
     avisar(tx('El servidor rechazó el ticket {folio}: {error}. Avisa a un administrador.', { folio: venta.folio, error: mensajeDe(error) }), 'error', 0);
   });
-  moverExistencias(id, venta, promesa);
-  eventosDeCobro(venta, t);
   estado.ultimaVenta = { id, ...venta };
-  estado.ticket = nuevoTicket();
-  estado.seleccion = null;
-  local.guardarTicket(turno.caja, estado.ticket);
+  if (estado.ticket === t) {
+    estado.ticket = nuevoTicket();
+    estado.seleccion = null;
+    local.guardarTicket(turno.caja, estado.ticket);
+  }
   imprimirVenta(venta);
   mostrarCobrado(venta);
   pintarTicket();
@@ -2684,20 +2826,101 @@ function finalizarVenta(calculo, pagos) {
  * Lo vendido sale de las existencias de la tienda (la devolución lo regresa):
  * se decide ahora (productos con existencias en la tienda, contados antes de
  * la venta) y se manda cuando el servidor confirma la venta, que las reglas
- * cotejan. Nada de esto detiene ni retrasa la venta.
+ * cotejan. Mientras tanto queda anotado en el equipo: sin internet la
+ * confirmación puede tardar horas, y si en ese rato la caja se recarga o se
+ * apaga, la salida sigue ahí y se manda después (revisarSalidas). Nada de esto
+ * detiene la venta.
+ * @returns {Promise<void>} se cumple cuando la salida ya quedó anotada en el equipo (o no hay nada que anotar)
  */
 function moverExistencias(ventaId, venta, guardada) {
-  if (!estado.existencias) return;
+  if (!estado.existencias) return Promise.resolve();
   try {
     const cuando = venta.fecha.toMillis();
     const movimientos = movimientosDeVenta(venta, (productoId) => estado.catalogo.get(productoId) ?? null)
       .filter((m) => cuentaDesdeConteo(estado.existencias.get(m.producto), 'enTienda', cuando));
-    if (!movimientos.length) return;
+    if (!movimientos.length) return Promise.resolve();
     const usuario = estado.personal.usuario;
-    guardada.then(() => registrarSalidaDeVenta({ ventaId, venta, movimientos, usuario })).catch(() => {});
+    const cajaId = estado.turno.caja;
+    const salida = { venta: ventaId, usuario, tienda: venta.tienda, tipo: venta.tipo, cuando, movimientos };
+    // Una salida por venta: si un cobro anterior de este mismo ticket se quedó a medias (la caja se
+    // apagó antes de guardar la venta), la salida que dejó anotada se sustituye por la de este cobro.
+    const anotada = enExclusiva(() => local.guardarSalidas(cajaId, [...local.leerSalidas(cajaId).filter((s) => s.venta !== ventaId), salida]));
+    anotada
+      .then((ok) => (ok
+        ? guardada.then(() => despacharSalida(ventaId), () => tomarSalida(ventaId, cuando))
+        // El equipo no dejó anotarla: como antes, sale cuando el servidor confirme (si la caja sigue abierta).
+        : guardada.then(() => registrarSalidaDeVenta({ ventaId, venta, movimientos, usuario }))))
+      .catch(() => {});
+    return anotada.then(() => {}, () => {});
   } catch (error) {
     console.warn('No se movieron las existencias de la venta', error);
+    return Promise.resolve();
   }
+}
+
+/** Una a la vez, también entre dos ventanas de la caja abiertas en la misma computadora. */
+function enExclusiva(tarea) {
+  return navigator.locks?.request ? navigator.locks.request('aguila.pos.salidas', tarea) : Promise.resolve().then(tarea);
+}
+
+/**
+ * Saca de la lista del equipo la salida de esa venta; null si ya no estaba (ya se mandó, o la
+ * tomó otra ventana). Con `cuando` solo la saca si es la de ese cobro: para descartar la de un
+ * cobro que no llegó a guardarse sin llevarse la del cobro bueno que vino después.
+ */
+function tomarSalida(ventaId, cuando = null) {
+  return enExclusiva(() => {
+    const cajaId = estado.asignacion?.id;
+    if (!cajaId) return null;
+    const lista = local.leerSalidas(cajaId);
+    const salida = lista.find((s) => s.venta === ventaId && (cuando === null || s.cuando === cuando)) ?? null;
+    if (salida) local.guardarSalidas(cajaId, lista.filter((s) => s !== salida));
+    return salida;
+  });
+}
+
+/**
+ * El servidor ya tiene la venta: lo que sacó va a las existencias, una sola vez.
+ * Si mientras esperaba (sin internet pueden ser horas) alguien contó ese producto
+ * en la tienda, el conteo ya incluye la venta y ese renglón no se manda.
+ */
+async function despacharSalida(ventaId) {
+  const salida = await tomarSalida(ventaId);
+  if (!salida) return false;
+  const movimientos = estado.existencias && Number.isFinite(salida.cuando)
+    ? salida.movimientos.filter((m) => cuentaDesdeConteo(estado.existencias.get(m.producto), 'enTienda', salida.cuando))
+    : salida.movimientos;
+  if (movimientos.length) registrarSalidaDeVenta({ ventaId, venta: { tienda: salida.tienda, tipo: salida.tipo }, movimientos, usuario: salida.usuario });
+  return true;
+}
+
+let revisandoSalidas = null;
+
+/**
+ * Las salidas que se quedaron esperando en el equipo (la caja se recargó o se
+ * apagó sin internet antes de que el servidor confirmara sus ventas): se mandan
+ * las de las ventas que el servidor ya tiene y se olvidan las de las que rechazó.
+ * Las de otra persona esperan a que vuelva a entrar en esta computadora.
+ * @returns {Promise<number>} cuántas se mandaron
+ */
+function revisarSalidas() {
+  revisandoSalidas ??= (async () => {
+    const cajaId = estado.asignacion?.id;
+    const correo = auth.currentUser?.email;
+    if (!cajaId || !correo) return 0;
+    const yo = usuarioDe(String(correo).toLowerCase());
+    let enviadas = 0;
+    for (const salida of local.leerSalidas(cajaId).filter((s) => s.usuario === yo)) {
+      const como = await estadoDeVenta(salida.venta);
+      if (como === 'confirmada') enviadas += (await despacharSalida(salida.venta)) ? 1 : 0;
+      else if (como === 'rechazada') await tomarSalida(salida.venta, salida.cuando);
+    }
+    return enviadas;
+  })().catch((error) => {
+    console.warn('No se revisaron las salidas de existencias', error);
+    return 0;
+  }).finally(() => { revisandoSalidas = null; });
+  return revisandoSalidas;
 }
 
 /** Movimientos en vivo del cobro: cada pago con lo que queda por cobrar, y la venta (o devolución) completada. */
@@ -2855,6 +3078,8 @@ async function movimientoEfectivo(tipo) {
   }
   const movimiento = registrarMovimiento({ turno: estado.turno, personal: estado.personal, tipo, importeCentavos: datos.importeCentavos, motivo: datos.motivo });
   movimiento.promesa.catch((error) => avisar(tx('No se pudo guardar el movimiento: {error}', { error: mensajeDe(error) }), 'error', 0));
+  // El comprobante (y con él el cajón) sale cuando el movimiento ya está en el disco del equipo: ver enDisco.
+  if (await enDisco('movimientosCaja', movimiento.id) === false) return;
   imprimirSeguro(comprobanteMovimiento(movimiento.datos, { tienda: estado.tienda, config: estado.config, turno: estado.turno }));
   avisar(tx('{movimiento} de {importe} registrado.', { movimiento: nombreMovimiento(tipo), importe: dinero(datos.importeCentavos) }), 'ok');
   const valores = { movimiento: NOMBRE_MOVIMIENTO[tipo], importe: dinero(datos.importeCentavos), motivo: datos.motivo };
@@ -2893,6 +3118,7 @@ async function abrirCajon() {
   if (motivo === null) return undefined;
   const movimiento = registrarMovimiento({ turno: estado.turno, personal: estado.personal, tipo: 'apertura', importeCentavos: 0, motivo });
   movimiento.promesa.catch((error) => avisar(tx('No se pudo registrar la apertura: {error}', { error: mensajeDe(error) }), 'error', 0));
+  if (await enDisco('movimientosCaja', movimiento.id) === false) return undefined;
   imprimirSeguro(comprobanteMovimiento(movimiento.datos, { tienda: estado.tienda, config: estado.config, turno: estado.turno }));
   evento('efectivo', tEs('Apertura de cajón sin venta — {motivo}', { motivo }), { importeCentavos: 0, ticket: null });
   return undefined;
@@ -2909,24 +3135,33 @@ async function corteX() {
   await mostrarCorte({ turno: estado.turno, resumen, tipo: 'X', pendientes: estado.pendientes, alReimprimir: imprimirX, terminar: tx('Volver a vender'), ocultarEsperado: ocultar });
 }
 
-/** Comprueba el NIP de quien tiene el turno: contra Firebase, o sin conexión contra el verificador local. */
+/** Lo que se espera a Firebase al comprobar un NIP: sin verificador en el equipo, y cuando el verificador dice que no. */
+const ESPERA_NIP_MS = 7000;
+const ESPERA_NIP_SEGUNDA_MS = 3000;
+
+/**
+ * Comprueba el NIP de quien tiene el turno. Primero contra el verificador guardado en
+ * este equipo al abrir el turno (js/verificador.js): es el mismo NIP, se comprueba al
+ * momento y no depende de la red (con wifi pero sin internet, preguntar antes a
+ * Firebase dejaba la caja 7 s en «Comprobando…» en cada desbloqueo). Si no coincide,
+ * o no hay verificador, decide Firebase mientras conteste.
+ */
 async function verificarNip(nip) {
   if (!nip) throw new Error(tx('Escribe tu NIP.'));
   const guardado = local.leerVerificador(estado.turno.caja);
-  const conVerificador = async () => {
-    if (guardado?.usuario === estado.personal.usuario && await comprobarVerificador(nip, guardado)) return;
-    throw new Error(guardado ? tx('NIP incorrecto.') : tx('Sin conexión y sin verificación guardada en este equipo: conecta la caja a internet.'));
-  };
-  if (!navigator.onLine) return conVerificador();
+  const mio = guardado?.usuario === estado.personal.usuario ? guardado : null;
+  if (mio && await comprobarVerificador(nip, mio)) return undefined;
+  const sinServidor = () => new Error(mio ? tx('NIP incorrecto.') : tx('Sin conexión y sin verificación guardada en este equipo: conecta la caja a internet.'));
+  if (!navigator.onLine) throw sinServidor();
   try {
     await Promise.race([
       comprobarSecretoEnServidor(nip),
-      new Promise((_, rechazar) => setTimeout(() => rechazar(Object.assign(new Error('tiempo'), { code: 'auth/network-request-failed' })), 7000)),
+      new Promise((_, rechazar) => setTimeout(() => rechazar(Object.assign(new Error('tiempo'), { code: 'auth/network-request-failed' })), mio ? ESPERA_NIP_SEGUNDA_MS : ESPERA_NIP_MS)),
     ]);
     return undefined;
   } catch (error) {
     const codigo = String(error?.code ?? '');
-    if (codigo === 'auth/network-request-failed') return conVerificador();
+    if (codigo === 'auth/network-request-failed') throw sinServidor();
     if (['auth/invalid-credential', 'auth/wrong-password', 'auth/invalid-login-credentials'].includes(codigo)) throw new Error(tx('NIP incorrecto.'));
     throw new Error(mensajeDe(error));
   }
@@ -2983,6 +3218,7 @@ async function completarCierre({ turno, ventas, movimientos, config, tienda, con
   });
   const cerrado = { ...turno, estado: 'cerrado', cerradoEn: ahora, cerradoPor: quien, cierreForzado: quien !== turno.cajero, efectivoContadoCentavos: conteo.totalCentavos, conteo: conteo.conteo };
   const imprimirZ = () => imprimirSeguro(reciboTurno(cerrado, resumen, { tienda, config, tipo: 'Z', contadoCentavos: conteo.totalCentavos, ahora }));
+  await enDisco('turnos', turno.id); // lo anotado arriba, en el disco antes de abrir la impresión
   imprimirZ();
   await mostrarCorte({
     turno: cerrado,
@@ -3648,6 +3884,9 @@ async function arrancar() {
   tic();
   bascula.suscribir(pintarBascula);
   bascula.iniciar().catch((error) => console.warn('No se pudo conectar la báscula', error));
+  // Las ventas sin enviar viven en el almacenamiento del navegador: se le pide que no lo
+  // borre por su cuenta si falta espacio en el disco (en una app instalada lo concede sin preguntar).
+  navigator.storage?.persist?.().catch(() => {});
   estado.asignacion = local.leerAsignacion();
   if (!estado.asignacion) {
     mostrarConfigurar();
@@ -3658,10 +3897,12 @@ async function arrancar() {
   const usuario = await usuarioActual();
   if (usuario) {
     try {
-      const personal = await fichaEfectiva(usuario);
-      const caja = await leerCaja(estado.asignacion.id);
+      // Con wifi pero sin internet el servidor no contesta: a los pocos segundos vale lo
+      // guardado en el equipo, y la caja abre bloqueada con su turno (`pronto`).
+      const personal = await fichaEfectiva(usuario, { pronto: true });
+      const caja = await leerCaja(estado.asignacion.id, { pronto: true });
       if (caja?.turnoActual && caja.turnoCajero === personal.usuario) {
-        const turno = await leerTurno(caja.turnoActual);
+        const turno = await leerTurno(caja.turnoActual, { pronto: true });
         if (turno?.estado === 'abierto') {
           estado.personal = personal;
           await iniciarVenta(turno, { bloqueada: sinBloqueo !== turno.id });

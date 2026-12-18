@@ -326,5 +326,5 @@ module.exports = {
   BASE, SALIDA, ADMIN, EMPLEADA, DOMINIO_CODIGOS, correoDeCodigo, CLAVE_CAJA, huellaNip, sembrarClaveCaja,
   rest, campos, leerDoc, leerColeccion, borrarTodo, crearCuentaAuth, entrarAuthREST,
   ficha, sembrarAdmin, sembrarEmpleadaCodigo, sembrarTiendas, producto, sembrarProducto, sembrarCatalogoDemo, tokens,
-  abrirNavegador, nuevaPagina, entrar, entrarConsulta, tarjetaConsulta, consultarPrecio, verificador, texto,
+  ejecutableChromium, abrirNavegador, nuevaPagina, entrar, entrarConsulta, tarjetaConsulta, consultarPrecio, verificador, texto,
 };

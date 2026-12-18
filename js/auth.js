@@ -19,6 +19,7 @@ import {
   sendPasswordResetEmail,
   doc,
   getDoc,
+  leerPronto,
 } from './firebase.js';
 import { correoDeAcceso, usuarioDe, esCorreoDeCodigo, esCorreo, esNIP, tipoDeIdentificador, normalizarIdentificador } from './identidad.js';
 import { huellaNip } from './nip.js';
@@ -82,9 +83,13 @@ export function usuarioActual() {
   });
 }
 
-/** Ficha staff/{usuario} tal cual está guardada, o null. Con caché persistente funciona sin conexión. */
-export async function fichaDeUsuario(usuario) {
-  const instantanea = await getDoc(doc(db, 'staff', String(usuario)));
+/**
+ * Ficha staff/{usuario} tal cual está guardada, o null. Con caché persistente funciona sin conexión.
+ * `pronto`: si el servidor tarda en contestar, la copia guardada en el equipo (leerPronto).
+ */
+export async function fichaDeUsuario(usuario, { pronto = false } = {}) {
+  const ref = doc(db, 'staff', String(usuario));
+  const instantanea = pronto ? await leerPronto(ref) : await getDoc(ref);
   return instantanea.exists() ? { id: instantanea.id, ...instantanea.data() } : null;
 }
 
@@ -93,10 +98,10 @@ export async function fichaDeUsuario(usuario) {
  * catalogo/desactivado o catalogo/cuenta-renovada cuando no debe entrar.
  * @returns {Promise<{usuario: string, email: string, nombre: string, rol: string, tipo: string, tienda: string|null, completa: boolean}>}
  */
-export async function fichaEfectiva(usuarioAuth) {
+export async function fichaEfectiva(usuarioAuth, { pronto = false } = {}) {
   const correo = String(usuarioAuth.email ?? '').toLowerCase();
   const usuario = usuarioDe(correo);
-  const ficha = await fichaDeUsuario(usuario);
+  const ficha = await fichaDeUsuario(usuario, { pronto });
   if (!ficha) throw errorCatalogo('catalogo/sin-registro');
   if (ficha.activo !== true) throw errorCatalogo('catalogo/desactivado');
   const correoVigente = String(ficha.correoAuth ?? usuario).toLowerCase();
@@ -252,7 +257,8 @@ export async function requerirPersonal({ soloAdmin = true } = {}) {
 
   let personal;
   try {
-    personal = await fichaEfectiva(usuario);
+    // `pronto`: con mala señal (o wifi sin internet) vale la ficha guardada en el equipo, sin esperar 10 s al servidor.
+    personal = await fichaEfectiva(usuario, { pronto: true });
   } catch (error) {
     const codigo = String(error?.code ?? '');
     if (codigo.startsWith('catalogo/')) {

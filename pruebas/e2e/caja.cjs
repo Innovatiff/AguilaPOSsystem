@@ -71,6 +71,14 @@ const totalTicket = (page) => page.textContent('#tot-total');
   });
   const impresiones = () => page.evaluate(() => window.__impresiones);
   const ultimaImpresion = async () => (await impresiones()).at(-1) ?? '';
+  /**
+   * Espera a que lo último impreso sea lo que se busca y lo devuelve. La caja deja el cobro o el movimiento
+   * en el disco antes de abrir la impresión, así que el papel sale un instante después de cerrarse el diálogo.
+   */
+  const esperarImpresion = async (patron) => {
+    await page.waitForFunction(([fuente, banderas]) => new RegExp(fuente, banderas).test(window.__impresiones.at(-1) ?? ''), [patron.source, patron.flags], { timeout: 5000 }).catch(() => {});
+    return ultimaImpresion();
+  };
 
   // ---- 1) asignar la computadora a una caja
   await page.goto(`${c.BASE}/caja/`, { waitUntil: 'domcontentloaded' });
@@ -331,7 +339,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await tableta.waitForSelector('#vista-gracias:not([hidden])', { timeout: 15000 });
   v.ok('y en la tableta, el gracias y su cambio', (await tableta.textContent('#g-cambio')) === '$19.65' && (await tableta.textContent('#g-total')) === '$30.35');
   v.ok('se imprimió el recibo con encabezado de la tienda, HST y código de barras', await (async () => {
-    const r = await ultimaImpresion();
+    const r = await esperarImpresion(/TOTAL[\s\S]*\$30\.37/);
     return /EL ÁGUILA MARKET[\s\S]*42 Erie St S[\s\S]*519-322-4222[\s\S]*HST # 81234 5678 RT0001[\s\S]*TOTAL[\s\S]*\$30\.37[\s\S]*CAMBIO[\s\S]*\$19\.65/i.test(r);
   })(), (await ultimaImpresion()).slice(0, 160));
   await page.screenshot({ path: `${c.SALIDA}/caja-cambio.png` });
@@ -465,7 +473,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.fill('#movimiento-monto', '20');
   await pulsarEnDialogo(page, 'Registrar e imprimir');
   await esperarSinDialogo(page);
-  v.ok('el retiro imprime su comprobante', /RETIRO DE EFECTIVO[\s\S]*\$20\.00/.test(await ultimaImpresion()));
+  v.ok('el retiro imprime su comprobante', /RETIRO DE EFECTIVO[\s\S]*\$20\.00/.test(await esperarImpresion(/RETIRO DE EFECTIVO[\s\S]*\$20\.00/)));
   await page.keyboard.press('F9');
   await page.waitForSelector('dialog[open] .menu-funciones');
   await abierto(page).locator('.menu-funciones button', { hasText: 'Corte parcial' }).click();
@@ -523,7 +531,8 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await abierto(page).locator('input').fill('Cambiar un billete de $50');
   await pulsarEnDialogo(page, 'Abrir cajón');
   await esperarSinDialogo(page);
-  v.ok('con el motivo, imprime el comprobante (la impresora abre el cajón)', /APERTURA DE CAJÓN[\s\S]*Motivo: Cambiar un billete de \$50/.test(await ultimaImpresion()), (await ultimaImpresion()).slice(0, 160));
+  const comprobanteCajon = await esperarImpresion(/APERTURA DE CAJÓN[\s\S]*Motivo: Cambiar un billete de \$50/);
+  v.ok('con el motivo, imprime el comprobante (la impresora abre el cajón)', /APERTURA DE CAJÓN[\s\S]*Motivo: Cambiar un billete de \$50/.test(comprobanteCajon), comprobanteCajon.slice(0, 160));
   let conMotivo = null;
   for (let i = 0; i < 30 && !conMotivo; i += 1) {
     conMotivo = [...(await c.leerColeccion('movimientosCaja')).values()].find((m) => m.tipo === 'apertura' && m.motivo === 'Cambiar un billete de $50') ?? null;

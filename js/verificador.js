@@ -2,9 +2,10 @@
  * Verificador local del NIP, para desbloquear la caja sin conexión.
  *
  * Al abrir el turno (con conexión, contra Firebase) se guarda en el equipo un
- * hash PBKDF2-SHA-256 del NIP con sal aleatoria; nunca el NIP. Con conexión,
- * el desbloqueo se comprueba siempre contra Firebase; el verificador solo se
- * usa si no hay red, y se borra al cerrar el turno.
+ * hash PBKDF2-SHA-256 del NIP con sal aleatoria; nunca el NIP. Desbloquear y
+ * confirmar el cierre se comprueban primero contra él: es el NIP con el que se
+ * abrió el turno, contesta al momento y no depende de la red. Solo si no
+ * coincide (o falta) se le pregunta a Firebase. Se borra al cerrar el turno.
  */
 export const ITERACIONES_VERIFICADOR = 210000;
 

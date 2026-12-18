@@ -85,11 +85,23 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   display by itself on the other one, full screen with the first key, scans
   typed on it reach the register, a reload does not open another, and with
   pop-ups blocked or without the window permission it says so and offers the
-  button), plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
+  button), `sinred` (the register with the network really cut, see below),
+  plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
   with `js/config.js` pointing at the emulators, so your real config is
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
   in `pruebas/e2e/salida/`. Needs `npx playwright install chromium` once (or
   set `CHROMIUM_E2E` to a Chromium binary).
+
+`sinred` puts the site and both emulators behind TCP tunnels it can cut
+(`pruebas/e2e/red-cortable.cjs`, ports 5510, 18080, 19099 and 5519): *refuse*
+(no wifi), *hang* (wifi but no internet: requests never answer) and *come back
+without telling the browser* (the old connections stay mute). It uses a browser
+profile on disk, so closing and reopening the browser is turning the computer
+off and on. It checks that selling, printing and unlocking never wait for the
+network, that the register reopens locked with its shift in seconds, that
+every sale, cash movement and stock movement reaches the server exactly once
+when the internet returns, and that turning the computer off *while a receipt
+is printing* loses nothing.
 
 ## Access model
 
@@ -409,6 +421,58 @@ ready for the next person. (Firestore keeps each person's queue apart: signing
 out would leave those tickets on that computer until the same person signed in
 there again, and the shift would still look open.) Opening a shift, admin
 approvals and signing in need the internet.
+
+### Outages: minutes or hours without internet
+
+There are two kinds of outage and the register handles both the same way: *no
+wifi* (the browser knows, requests fail at once) and *wifi without internet*
+(the computer still shows a connection, requests just never answer).
+
+- **Selling does not wait for the network**: scanning, weighing, cash, the
+  receipt, cash movements, tickets on hold, X and Z reports and closing the
+  shift work as usual. Unlocking checks the PIN against the local hash first
+  and only asks Firebase when that does not match.
+- **The status pill tells the truth** even when Windows still shows wifi: it
+  turns to "Sin conexión · N por enviar" when the shift's tickets have come
+  only from the local copy for 3 s, or when something has been waiting 8 s
+  without being sent.
+- **Reloading, or turning the computer off and on, with no internet**: the
+  register opens locked, with its shift, in seconds. The service worker keeps
+  the app and `js/config.js`; while the session is being recovered the
+  requests to Firebase Auth are cut at 3 s (`js/firebase.js`, only during
+  start-up), and the three reads that resume the shift fall back to the local
+  copy after 2.5 s (`leerPronto`).
+- **When the internet returns** everything queued is sent by itself. If it
+  came back without the browser noticing (the old connections stay mute), the
+  register opens new ones every 30 s while something is waiting
+  (`reconectarServidor`), so nobody has to reload it.
+- **Stock**: what each sale takes out of the store's stock goes to the server
+  only after the sale is there (the rules require it). Until then it is noted
+  on the computer (`aguila.pos.salidas.<caja>`), so it survives a reload or a
+  restart, and it is sent exactly once.
+- **Turning the computer off at the worst moment**: a sale or a cash movement
+  is written to the browser's database on that computer *before* its receipt
+  prints (`enDisco` in `js/caja.js`; it normally takes a few hundredths of a
+  second). The print dialog freezes the page, so without this a browser closed
+  with the dialog open lost the sale it was printing. A sale's document id is
+  the id of its ticket: one ticket can only ever become one sale. If the
+  computer dies after the sale was saved but before the ticket left the screen
+  (or before the browser stored that it had), on the next start the register
+  finds the sale, drops the ticket, says so and shows the sale so the receipt
+  can be reprinted; a ticket on hold that was already charged is not charged
+  again. If the sale was not saved yet, the ticket is simply back on screen.
+  The day's sequence never falls behind the tickets already in the shift, so
+  receipt numbers are not repeated; a number can be skipped (it belonged to a
+  ticket whose sale was never saved).
+
+Still needs the internet: signing in with the PIN and opening (or resuming
+from the start screen) a shift, admin approvals unless the cashier is an
+admin, an admin closing someone else's shift, assigning a computer to a
+register, and the customer display on a tablet. Two things staff should know:
+the unsent tickets live in that browser, so **do not clear the browsing data
+of a register that still says "por enviar"**; and a power cut can still take
+what Windows had not written to disk in the last few seconds, so a battery
+backup (UPS) for the register computers and the router is worth having.
 
 ### New product (unknown barcode)
 
@@ -955,13 +1019,26 @@ type into whatever field has the focus.
 with a cache name stamped from the commit on every Netlify deploy
 (`herramientas/sellar-sw.mjs`), so old caches are dropped on activation.
 Pages, CSS and JS are network-first with cache fallback; `vendor/` and
-`fonts/` are cache-first. `js/config.js` is never cached and cross-origin
-traffic (Firestore, Auth) is never intercepted. Consequence: an open tab keeps
-working when the signal drops, and Firestore queues writes; a *cold* start
-with no network fails on the uncached `config.js`, by design.
+`fonts/` are cache-first. `js/config.js` (generated on deploy, not in the
+repo) is cached too, apart from the shell: without it no app starts.
+Cross-origin traffic (Firestore, Auth) is never intercepted.
 
-When you add a file to the app, add it to `CASCARA` in `sw.js`; the unit test
-`pruebas/unitarias/sw.test.mjs` checks the list against the repo.
+Network-first never waits for a network that does not answer: with a saved
+copy at hand the network gets 3 s (`ESPERA_RED_MS`); if it fails, answers with
+a server error (5xx) or is late, the saved copy is served and for the next
+30 s (`SIN_RED_MS`) everything comes straight from the cache, so the page
+opens whole and from one version instead of waiting file by file. With no
+wifi (`navigator.onLine` false) the copy is served without asking. Whatever
+was requested keeps going in the background and refreshes the copy if it
+arrives. Consequence: an open tab keeps working when the signal drops and
+Firestore queues writes, and a *cold* start with no network also works for an
+app that was opened on that computer before (and, for the register and the
+back office, already has a session). `pruebas/unitarias/sw.test.mjs` runs
+`sw.js` against a fake cache, network and clock and checks each of these
+cases.
+
+When you add a file to the app, add it to `CASCARA` in `sw.js`; the same unit
+test checks the list against the repo.
 
 ## Updating the vendored barcode decoder
 

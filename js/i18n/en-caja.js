@@ -379,6 +379,8 @@ export const CAJA = Object.freeze({
   Registrar: 'Record',
   'No se pudo registrar el ticket ({error}). Avisa a un administrador.': 'Could not record the ticket ({error}). Let an administrator know.',
   'El servidor rechazó el ticket {folio}: {error}. Avisa a un administrador.': 'The server rejected ticket {folio}: {error}. Let an administrator know.',
+  'No se pudo guardar el ticket en esta computadora. Cóbralo otra vez; si se repite, avisa a un administrador.': 'The ticket could not be saved on this computer. Take the payment again; if it happens again, let an administrator know.',
+  'El ticket que estaba en pantalla ya se había cobrado ({folio}): no se cobra otra vez. Si falta el recibo, reimprímelo.': 'The ticket on screen had already been paid ({folio}): it will not be charged again. If the receipt is missing, reprint it.',
   Reimprimir: 'Reprint',
   'Todavía no hay tickets en este turno.': 'There are no tickets in this shift yet.',
   devolución: 'return',

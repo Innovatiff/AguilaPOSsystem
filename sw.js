@@ -4,23 +4,37 @@
  * - Guarda la cáscara de las apps, el back office, la caja registradora
  *   (/caja/) y el Catálogo del personal (/catalogo/): páginas, CSS, JS, SDK y
  *   decodificador vendidos, fuente, iconos.
- *   Sin red, la caja sigue abriendo y vendiendo desde la caché.
- * - NUNCA guarda js/config.js ni nada que no sea de este mismo origen: las
- *   llamadas a Firestore y Auth (googleapis.com) pasan de largo, sin caché.
+ *   Sin red, la caja sigue abriendo y vendiendo desde la caché: también al
+ *   recargarla o al prender la computadora sin internet.
+ * - js/config.js (se genera al desplegar; no está en el repositorio) se guarda
+ *   aparte de la cáscara: sin él la app no arranca. Nada que no sea de este
+ *   mismo origen se guarda: las llamadas a Firestore y Auth (googleapis.com)
+ *   pasan de largo, sin caché.
  * - La caché lleva versión: en cada despliegue Netlify sustituye __VERSION__
  *   por el commit (herramientas/sellar-sw.mjs); al activarse la versión nueva
  *   se borran las anteriores.
  * - Estrategia: red primero para páginas, CSS y JS (los despliegues se ven en
  *   la siguiente carga); caché primero para vendor/ y fonts/ (inmutables).
- *   Sin red, todo se sirve de la caché.
+ *   Sin red, todo se sirve de la caché. Y si la red no contesta (hay wifi pero
+ *   no internet: las peticiones se quedan esperando), a los ESPERA_RED_MS se
+ *   sirve la copia guardada y, durante SIN_RED_MS, todo lo demás sale de la
+ *   caché al momento, sin pedirle nada a la red: la página abre entera con la
+ *   misma versión. Pasado ese rato se vuelve a probar la red.
  *
  * Al añadir archivos a la app, añadirlos también a CASCARA.
  */
 const VERSION = '__VERSION__';
 const CACHE = `catalogo-aguila-${VERSION}`;
 const PREFIJO = 'catalogo-aguila-';
-const NUNCA_CACHEAR = /\/js\/config\.js$/;
+/** Se genera al desplegar (no está en el repositorio): se guarda aparte de la cáscara. */
+const CONFIG = 'js/config.js';
 const INMUTABLES = /\/(vendor|fonts)\//;
+/** Lo que se espera a la red antes de servir la copia guardada. */
+const ESPERA_RED_MS = 3000;
+/** Tras una espera agotada, la copia guardada se sirve al momento durante este tiempo. */
+const SIN_RED_MS = 30000;
+/** Hasta cuándo se da la red por caída (en memoria: si el navegador reinicia el service worker, vuelve a probarla). */
+let sinRedHasta = 0;
 
 const CASCARA = [
   './',
@@ -164,7 +178,12 @@ const CASCARA = [
 
 self.addEventListener('install', (evento) => {
   evento.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(CASCARA)).then(() => self.skipWaiting()),
+    caches
+      .open(CACHE)
+      // Sin js/config.js la caja no arranca: se guarda también, pero si falta
+      // (desarrollo sin configurar) el service worker se instala igual.
+      .then((cache) => cache.addAll(CASCARA).then(() => cache.add(CONFIG).catch(() => {})))
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -184,8 +203,13 @@ self.addEventListener('fetch', (evento) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return; // Firestore, Auth, etc.: directo a la red
-  if (NUNCA_CACHEAR.test(url.pathname)) return; // config.js: siempre de la red
-  evento.respondWith(INMUTABLES.test(url.pathname) ? cachePrimero(request) : redPrimero(request));
+  if (INMUTABLES.test(url.pathname)) {
+    evento.respondWith(cachePrimero(request));
+    return;
+  }
+  const { respuesta, refresco } = redPrimero(request);
+  evento.respondWith(respuesta);
+  evento.waitUntil(refresco); // la red sigue por detrás aunque ya se haya servido la copia guardada
 });
 
 async function cachePrimero(request) {
@@ -197,21 +221,56 @@ async function cachePrimero(request) {
   return respuesta;
 }
 
-async function redPrimero(request) {
-  const cache = await caches.open(CACHE);
-  try {
-    const respuesta = await fetch(request);
-    if (respuesta.ok) cache.put(request, respuesta.clone());
-    return respuesta;
-  } catch (error) {
+/**
+ * Red primero, sin quedarse esperando a una red que no contesta.
+ * @returns {{ respuesta: Promise<Response>, refresco: Promise<void> }} lo que
+ *   se le contesta a la página, y el trabajo que deja al día la copia guardada
+ *   (termina cuando la red contesta o falla; si no se pidió nada, al momento).
+ */
+function redPrimero(request) {
+  let terminar;
+  let pedido = false;
+  const refresco = new Promise((listo) => { terminar = listo; });
+  const respuesta = (async () => {
+    const cache = await caches.open(CACHE);
     const guardada = await cache.match(request, { ignoreSearch: true });
-    if (guardada) return guardada;
-    if (request.mode === 'navigate') {
-      // Sin red: la caja abre su propia pantalla; el resto, el inicio.
-      const enCaja = new URL(request.url).pathname.includes('/caja/');
-      const inicio = await cache.match(enCaja ? 'caja/index.html' : 'index.html');
-      if (inicio) return inicio;
+    // Sin red (o dada por caída hace un momento): la copia, ya, sin pedir nada.
+    if (guardada && (!self.navigator.onLine || Date.now() < sinRedHasta)) return guardada;
+
+    // La copia se saca en cuanto llega la respuesta, antes de que la página empiece a leerla.
+    pedido = true;
+    const deLaRed = fetch(request).then((r) => ({ r, copia: r.ok ? r.clone() : null }));
+    deLaRed
+      .then(({ copia }) => (copia ? cache.put(request, copia) : undefined))
+      .catch(() => {})
+      .then(terminar);
+    if (!guardada) {
+      // Sin copia solo puede contestar la red; si falla, una página abre la pantalla de su app.
+      try {
+        return (await deLaRed).r;
+      } catch (error) {
+        if (request.mode === 'navigate') {
+          // Sin red: la caja abre su propia pantalla; el resto, el inicio.
+          const enCaja = new URL(request.url).pathname.includes('/caja/');
+          const inicio = await cache.match(enCaja ? 'caja/index.html' : 'index.html');
+          if (inicio) return inicio;
+        }
+        throw error;
+      }
     }
-    throw error;
-  }
+    let reloj;
+    const tarde = new Promise((listo) => { reloj = setTimeout(() => listo(null), ESPERA_RED_MS); });
+    // Un error del servidor (5xx: el alojamiento con problemas) vale como red caída: hay copia buena.
+    const primera = await Promise.race([deLaRed.then(({ r }) => (r.status >= 500 ? null : r), () => null), tarde]);
+    clearTimeout(reloj);
+    if (primera) return primera;
+    // Falló o no contestó a tiempo: la red se da por caída un rato, para que el
+    // resto de la página no espere lo mismo archivo por archivo (y para que no
+    // salga mitad de la red y mitad de la copia). Lo que se pidió sigue su
+    // curso por detrás: si llega, deja la copia al día para la próxima vez.
+    sinRedHasta = Date.now() + SIN_RED_MS;
+    return guardada;
+  })();
+  respuesta.catch(() => {}).then(() => { if (!pedido) terminar(); }); // no se pidió nada: no hay refresco que esperar
+  return { respuesta, refresco };
 }
