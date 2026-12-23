@@ -42,6 +42,9 @@ describe('pareceUPC', () => {
     assert.equal(pareceUPC('0633148100013'), true);
     assert.equal(pareceUPC('tajin'), false);
     assert.equal(pareceUPC('04252614'), true); // UPC-E de los artículos chicos
+    assert.equal(pareceUPC('75012342'), true); // EAN-8
+    assert.equal(pareceUPC('1234567'), false);
+    assert.equal(pareceUPC('123456789'), false);
     assert.equal(pareceUPC('4011'), false); // un PLU
     assert.equal(pareceUPC('94011'), false);
     assert.equal(pareceUPC('52614'), false);
@@ -85,6 +88,9 @@ describe('validarProducto', () => {
     assert.match(validarProducto({ ...productoValido(), upc: '12345' }).join(' '), /UPC-A/);
     assert.deepEqual(validarProducto({ ...productoValido(), upc: '7501234567893' }), [], 'EAN-13 de 13 dígitos');
     assert.match(validarProducto({ ...productoValido(), upc: '0633148100013' }).join(' '), /UPC-A/, 'la forma canónica de un UPC-A son 12 dígitos');
+    assert.deepEqual(validarProducto({ ...productoValido(), upc: '75012342' }), [], 'EAN-8 de 8 dígitos');
+    assert.match(validarProducto({ ...productoValido(), upc: '06742708' }).join(' '), /EAN-8/, 'un UPC-E se guarda expandido a sus 12 dígitos, no con 8');
+    assert.match(validarProducto({ ...productoValido(), upc: '7501234' }).join(' '), /EAN-8/);
     assert.match(validarProducto({ ...productoValido(), plu: '12' }).join(' '), /PLU/);
     assert.match(validarProducto({ ...productoValido(), claseFiscal: 'exento' }).join(' '), /clase fiscal/);
     assert.match(validarProducto({ ...productoValido(), fechaUltimaImpresion: '24/09/2026' }).join(' '), /YYYY-MM-DD/);

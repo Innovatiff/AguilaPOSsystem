@@ -21,8 +21,8 @@ const { generarVideoUPC, argumentosCamaraFalsa } = require('./camara-falsa.cjs')
 const { crearRed } = require('./red-cortable.cjs');
 
 const URL_APP = `${c.BASE}/telefono/`;
-/** UPC-A válido que no está en el catálogo sembrado. */
-const UPC_NUEVO = '012345678905';
+/** Código válido que no está en el catálogo sembrado: un EAN-8 (8 dígitos). */
+const UPC_NUEVO = '96385074';
 const TELEFONO = { movil: true, permissions: ['camera'] };
 
 /** Abre la app y, si pide entrar, entra como administrador. */
@@ -586,6 +586,8 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
     && creados[0].precioPorLbCentavos === null && creados[0].ultimoPrecioImpresoCentavos === null && creados[0].actualizadoPor === c.ADMIN.correo && creados[0].tokensBusqueda.length > 0,
     JSON.stringify(creados.map((p) => ({ nombre: p.nombre, marca: p.marca, precio: p.precioCentavos, fiscal: p.claseFiscal, tiendas: p.tiendas }))));
   v.ok('y se abre su pantalla, sin dejar el formulario debajo', /GALLETAS MARIA/.test(await textoDe(page, '[data-pantalla="producto"] .barra__titulo')) && await cuantos(page, '[data-pantalla="producto-nuevo"]') === 0);
+  v.ok('el código de 8 dígitos se guarda tal cual y la pantalla dice que es un EAN-8', creados[0]?.upc === UPC_NUEVO && (await textoDe(page, '[data-pantalla="producto"] [data-seccion="datos"]')).includes(`${UPC_NUEVO} · EAN-8`),
+    await textoDe(page, '[data-pantalla="producto"] [data-seccion="datos"]'));
   await atras(page, '[data-pantalla="producto"]');
   // El mismo código otra vez: ya existe, así que no se puede dar de alta dos veces.
   await page.click('[data-vista="productos"] .barra__acciones .barra__boton');

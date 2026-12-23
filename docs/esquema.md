@@ -124,7 +124,7 @@ equal `staff/{codigo}.cuentaVersion` after the same batch. Never deleted.
 
 | field | type | rule |
 |---|---|---|
-| upc | string \| null | 12 digits (UPC-A) or 13 digits not starting with 0 (EAN-13); a 13-digit code starting with 0 is stored as its 12-digit UPC-A form |
+| upc | string \| null | 12 digits (UPC-A), 13 digits not starting with 0 (EAN-13) or 8 digits starting with 2–9 (EAN-8); a 13-digit code starting with 0 is stored as its 12-digit UPC-A form, and a UPC-E (8 digits starting with 0 or 1) as its expanded 12 digits |
 | plu | string \| null | 4–5 digits |
 | nombre | string, 1–80 | main tag line (reversed bar) |
 | marca | string \| null, ≤60 | tag line 1 |

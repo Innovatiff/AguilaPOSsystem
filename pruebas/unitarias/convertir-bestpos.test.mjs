@@ -7,7 +7,7 @@ import { deCSV, planificarImportacion } from '../../js/csv.js';
 
 // Reporte mínimo con las rarezas reales del export de BestPOS: título, ";" con
 // comas de relleno, fila entera entrecomillada con fórmulas de Excel, códigos
-// UPC-A / EAN-13 / UPC-E / PLU / inválidos / dobles lecturas / GS1 y fila Total.
+// UPC-A / EAN-13 / UPC-E / EAN-8 / PLU / inválidos / dobles lecturas / GS1 y fila Total.
 const CABECERA = 'Product No.;Supplier Number;Description;Linked Product;Un/Box;Unit;Format;Bought Qty;Min Qty;Max Qty;On Hand;Reserved;Warehouse;Total Qty;Cost;Total Cost;Avg Cost;Total Avg;Margin;#1 Price;#2 Price;#3 Price;#4 Price;Retail Value;Ratio;Qty Sold;% Sold';
 const fila = (codigo, descripcion, precio, proveedor = '') => `${codigo};${proveedor};${descripcion};;1;;;;;;0;;;0;$0.00;$0.00;$0.00;$0.00;0%;${precio};$0.00;$0.00;$0.00;$0.00;0%;0;0%,,,,`;
 const REPORTE = [
@@ -26,6 +26,7 @@ const REPORTE = [
   fila('042279591322', 'Suero Oral Naranja 1l042279794327', '$7.35', '0422797943270422'),
   '"063211012927;;""=""""V8 Original"";"" 340ml"""""";;1;;;;;;0;;;0;$0.00;$0.00;$0.00;$0.00;0%;$1.75;$0.00;$0.00;$0.00;$0.00;0%;0;0%",,,,',
   fila('7500435125987', 'Downy Pasion 750ml', '$6.99'),
+  fila('75012342', 'Canels Chicle Menta 4pz', '$0.75'), // EAN-8
   fila('', 'Total:', '$0.00'),
   '',
 ].join('\r\n');
@@ -47,7 +48,7 @@ describe('herramientas/convertir-bestpos.mjs', () => {
   });
 
   it('salta el título y la fila Total, y lee la fila entrecomillada con fórmulas', () => {
-    assert.equal(revision.length, 13);
+    assert.equal(revision.length, 14);
     const v8 = revision.find((r) => r.codigoOriginal === '063211012927');
     assert.equal(v8.marca, 'V8');
     assert.equal(v8.nombre, 'Original');
@@ -55,11 +56,16 @@ describe('herramientas/convertir-bestpos.mjs', () => {
     assert.equal(v8.precio, '1.75');
   });
 
-  it('normaliza códigos: UPC-A, EAN-13, UPC-E, PLU, inválidos y GS1', () => {
+  it('normaliza códigos: UPC-A, EAN-13, UPC-E, EAN-8, PLU, inválidos y GS1', () => {
     const por = Object.fromEntries(revision.map((r) => [r.codigoOriginal, r]));
     assert.equal(por['633148100013'].upc, '633148100013');
     assert.equal(por['7501000112494'].upc, '7501000112494');
     assert.equal(por['06742708'].upc, '067000004278');
+    assert.match(por['06742708'].avisos, /UPC-E 06742708 expandido a 067000004278/);
+    assert.equal(por['75012342'].upc, '75012342', 'un EAN-8 se queda con sus 8 dígitos');
+    assert.doesNotMatch(por['75012342'].avisos, /expandido/);
+    assert.match(resumen, /UPC-A \d+ · EAN-13 \d+ · EAN-8 1 · PLU/);
+    assert.match(resumen, /UPC-E expandidos 1 /);
     assert.equal(por['4011'].plu, '4011');
     assert.equal(por['100'].plu, '0100');
     assert.equal(por['860100103001'].upc, '');
@@ -98,11 +104,11 @@ describe('herramientas/convertir-bestpos.mjs', () => {
   it('excluye precios en cero y produce un archivo que la app importa sin errores', () => {
     assert.equal(revision.find((r) => r.codigoOriginal === '095188002557').estado, 'excluido: precio en cero');
     assert.deepEqual(importar.encabezados, ['upc', 'plu', 'nombre', 'marca', 'presentacion', 'precioCentavos', 'unidadVenta', 'claseFiscal', 'tiendas']);
-    assert.equal(importar.filas.length, 11);
+    assert.equal(importar.filas.length, 12);
     assert.ok(importar.filas.every((f) => f[8] === 'talbot' && f[6] === 'pieza'));
     const plan = planificarImportacion(importar, new Map(), 'migracion@prueba');
     assert.equal(plan.errores.length, 0);
-    assert.equal(plan.crear.length, 11);
-    assert.match(resumen, /a importar: 11/);
+    assert.equal(plan.crear.length, 12);
+    assert.match(resumen, /a importar: 12/);
   });
 });

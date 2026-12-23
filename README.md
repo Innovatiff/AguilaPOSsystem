@@ -931,14 +931,23 @@ field just moves on, so a scan there does not save.
 ## Barcodes
 
 The `upc` field holds a GTIN in canonical form: 12 digits for UPC-A, 13 digits
-for EAN-13 (Mexican and Central American products start with 750, 740–745…).
-A 13-digit code starting with 0 is the EAN-13 form of a UPC-A and is stored as
-its 12 digits. Check digits are verified everywhere a code enters: the USB
-scanner, the phone camera, the editor and the CSV import. Tags render both
-symbols with the same 95-module width; the encoder lives in `js/upca.js` and
-its output is verified against an independent decoder in the phone scenario.
-UPC-E (8 digits starting with 0 or 1) is expanded to its UPC-A; EAN-8 is not
-supported yet and is refused with a clear message.
+for EAN-13 (Mexican and Central American products start with 750, 740–745…)
+and 8 digits for EAN-8, the short symbol on small packages (gum, candy,
+spices). A 13-digit code starting with 0 is the EAN-13 form of a UPC-A and is
+stored as its 12 digits. Check digits are verified everywhere a code enters:
+the USB scanner, the phone camera, the editor and the CSV import. Tags render
+UPC-A and EAN-13 with the same 95-module width and EAN-8 with its 67 modules
+(same bar width, so the symbol is simply narrower); the encoder lives in
+`js/upca.js` and its output is verified against an independent decoder in the
+phone scenario.
+
+Eight digits can be two things, and a USB scanner only types the digits, so
+the first one decides: starting with 0 or 1 it is a UPC-E, the compressed form
+of a UPC-A, and is expanded to its 12 digits; starting with 2–9 it is an EAN-8
+and is stored as its 8 digits. (A GTIN-8 that starts with 0 or 1 cannot be
+told apart from a UPC-E and is not supported.) The database rules accept the
+same three shapes, so `firestore.rules` has to be published for 8-digit codes
+to be saved.
 
 Products packed in the store get their own UPC-A starting with **4** (GS1's
 range for in-store use): 4 + ten random digits + the check digit, checked
@@ -1000,8 +1009,9 @@ gitignored because it holds real store data. It writes:
 
 What it does with each row:
 
-- **Codes**: UPC-A (12) and EAN-13 (13) with a verified check digit; UPC-E
-  (8, starting with 0 or 1) expanded; 4–5 digits become the `plu` (3 digits
+- **Codes**: UPC-A (12), EAN-13 (13) and EAN-8 (8, starting with 2–9) with a
+  verified check digit; UPC-E (8, starting with 0 or 1) expanded; 4–5 digits
+  become the `plu` (3 digits
   are padded, e.g. `100` → `0100`); a GS1 read `(01)` + GTIN-14 (16 digits
   starting with `01`, produce stickers) yields the EAN-13 inside. Invalid
   codes do not block the product: it is imported without a code and flagged.
@@ -1106,8 +1116,8 @@ added as soon as the scale's weight is stable.
 - **What each code holds**: exactly what the register looks up. The product's
   PLU if it has one, as Code 128 (start C, pairs of digits; a fifth digit goes
   in subset B, per ISO/IEC 15417 Annex E), with "PLU 4011 · Se pesa" printed
-  under it; otherwise the UPC-A or EAN-13 of its package, the same symbol as on
-  the package. A product with neither, an inactive one, or one no longer in the
+  under it; otherwise the UPC-A, EAN-13 or EAN-8 of its package, the same symbol
+  as on the package. A product with neither, an inactive one, or one no longer in the
   catalog stays on the list with the reason, but is left off the sheet. The
   same code can't be on the sheet twice, and if another active product in the
   same store has the same code, its row warns (the register could pick that

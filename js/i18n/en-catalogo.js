@@ -28,7 +28,7 @@ export const CATALOGO = Object.freeze({
   '‹ Anterior': '‹ Previous',
   'Siguiente ›': 'Next ›',
   'Por página': 'Per page',
-  'UPC o EAN (12 o 13 dígitos)': 'UPC or EAN (12 or 13 digits)',
+  'UPC o EAN (12, 13 u 8 dígitos)': 'UPC or EAN (12, 13 or 8 digits)',
   'escanea o teclea': 'scan or type',
   'Marca · línea 1 de la etiqueta': 'Brand · line 1 of the label',
   'Nombre · barra negra *': 'Name · black bar *',
@@ -354,7 +354,7 @@ export const CATALOGO = Object.freeze({
   'El producto no es un objeto': 'The product is not an object',
   'Falta el campo {campo}': 'Missing field {campo}',
   'Campo no permitido: {clave}': 'Field not allowed: {clave}',
-  'El código debe tener 12 dígitos (UPC-A) o 13 (EAN-13), o estar vacío': 'The code must have 12 digits (UPC-A) or 13 (EAN-13), or be empty',
+  'El código debe tener 12 dígitos (UPC-A), 13 (EAN-13) u 8 (EAN-8), o estar vacío': 'The code must have 12 digits (UPC-A), 13 (EAN-13) or 8 (EAN-8), or be empty',
   'El PLU debe tener 4 o 5 dígitos o estar vacío': 'The PLU must have 4 or 5 digits or be empty',
   'El nombre es obligatorio (máximo {max} caracteres)': 'The name is required (maximum {max} characters)',
   'La marca no puede superar {max} caracteres': 'The brand cannot exceed {max} characters',
@@ -382,16 +382,14 @@ export const CATALOGO = Object.freeze({
   'claseFiscal desconocida: "{clase}" (debe ser "gravado" o "tasaCero")': 'Unknown claseFiscal: "{clase}" (must be "gravado" or "tasaCero")',
 
   // ----- js/upca.js
-  'Se necesitan 11 dígitos (UPC-A) o 12 (EAN-13) para calcular el verificador': '11 digits (UPC-A) or 12 (EAN-13) are needed to calculate the check digit',
+  'Se necesitan 7 dígitos (EAN-8), 11 (UPC-A) o 12 (EAN-13) para calcular el verificador': '7 digits (EAN-8), 11 (UPC-A) or 12 (EAN-13) are needed to calculate the check digit',
   'Se necesitan exactamente 11 dígitos para calcular el verificador': 'Exactly 11 digits are needed to calculate the check digit',
   'El UPC está vacío': 'The UPC is empty',
   'El UPC "{texto}" contiene caracteres que no son dígitos': 'The UPC "{texto}" contains characters that are not digits',
-  '"{texto}" es un EAN-8, que todavía no se admite': '"{texto}" is an EAN-8, which is not supported yet',
-  'El código debe tener 12 dígitos (UPC-A) o 13 (EAN-13); "{texto}" tiene {n}': 'The code must have 12 digits (UPC-A) or 13 (EAN-13); "{texto}" has {n}',
+  'El código debe tener 12 dígitos (UPC-A), 13 (EAN-13) u 8 (EAN-8); "{texto}" tiene {n}': 'The code must have 12 digits (UPC-A), 13 (EAN-13) or 8 (EAN-8); "{texto}" has {n}',
   'Dígito verificador incorrecto en "{texto}" (debería terminar en {esperado})': 'Wrong check digit in "{texto}" (it should end in {esperado})',
   '"{codigo}" no es un UPC-E (8 dígitos que empiezan por 0 o 1)': '"{codigo}" is not a UPC-E (8 digits starting with 0 or 1)',
-  '"{codigo}" es un EAN-13; usa modulosEAN13 o modulosGTIN': '"{codigo}" is an EAN-13; use modulosEAN13 or modulosGTIN',
-  '"{codigo}" es un UPC-A; usa modulosUPCA o modulosGTIN': '"{codigo}" is a UPC-A; use modulosUPCA or modulosGTIN',
+  '"{codigo}" no es un {tipo}; usa modulosGTIN': '"{codigo}" is not a {tipo}; use modulosGTIN',
   'Medida inválida para el código de barras: {nombre} = {valor}': 'Invalid barcode measurement: {nombre} = {valor}',
 
   // ----- js/avisos.js

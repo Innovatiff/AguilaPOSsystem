@@ -12,8 +12,9 @@
  * productos entran sin tienda (se puede reimportar después con la columna llena).
  *
  * Qué hace con cada fila:
- *  - Código: UPC-A (12), EAN-13 (13) y UPC-E (8) se normalizan y se comprueba
- *    el dígito de control (js/upca.js). Los de 4-5 dígitos son PLU internos.
+ *  - Código: UPC-A (12), EAN-13 (13), UPC-E (8, empieza por 0 o 1) y EAN-8
+ *    (8, empieza por 2-9) se normalizan y se comprueba el dígito de control
+ *    (js/upca.js). Los de 4-5 dígitos son PLU internos.
  *    Códigos pegados por una doble lectura (15-16 dígitos) se recortan al
  *    primer código válido y se marcan para verificar. Un código inválido no
  *    impide importar el producto: entra sin código y queda anotado.
@@ -30,7 +31,7 @@
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { normalizarUPC } from '../js/upca.js';
+import { normalizarUPC, tipoDeCodigo } from '../js/upca.js';
 import { aCSV, deCSV, planificarImportacion } from '../js/csv.js';
 import { normalizarTexto } from '../js/esquema.js';
 
@@ -112,7 +113,7 @@ function interpretarCodigo(crudo) {
     if (gtin14.startsWith('0')) {
       try {
         const upc = normalizarUPC(gtin14.slice(1));
-        return { upc, plu: null, tipo: upc.length === 13 ? 'EAN-13' : 'UPC-A', avisos: [`lectura GS1 (01)${gtin14}: el código del producto es ${upc}`] };
+        return { upc, plu: null, tipo: tipoDeCodigo(upc), avisos: [`lectura GS1 (01)${gtin14}: el código del producto es ${upc}`] };
       } catch {
         // no era un GTIN-14 válido: se sigue como código largo
       }
@@ -122,8 +123,8 @@ function interpretarCodigo(crudo) {
   if (codigo.length === 8 || codigo.length === 12 || codigo.length === 13) {
     try {
       const upc = normalizarUPC(codigo);
-      if (codigo.length === 8) avisos.push(`UPC-E ${codigo} expandido a ${upc}`);
-      return { upc, plu: null, tipo: upc.length === 13 ? 'EAN-13' : 'UPC-A', avisos };
+      if (codigo.length === 8 && upc.length === 12) avisos.push(`UPC-E ${codigo} expandido a ${upc}`);
+      return { upc, plu: null, tipo: tipoDeCodigo(upc), avisos };
     } catch (error) {
       return { upc: null, plu: null, tipo: 'inválido', avisos: [`código ${codigo} inválido (${error.message}); el producto entra sin código`] };
     }
@@ -375,7 +376,7 @@ const preparadas = filas.map((f) => {
 const frecuencia = frecuenciaPrimeraPalabra(preparadas.map((p) => p.sinTamano));
 const importar = [];
 const revision = [];
-const resumen = { total: 0, importables: 0, excluidos: 0, upcA: 0, ean13: 0, upcE: 0, plu: 0, sinCodigo: 0, duplicados: 0, invalidos: 0, gravado: 0, tasaCero: 0, revisarFiscal: 0, conMarca: 0, conPresentacion: 0, precioAlto: 0 };
+const resumen = { total: 0, importables: 0, excluidos: 0, upcA: 0, ean13: 0, ean8: 0, upcE: 0, plu: 0, sinCodigo: 0, duplicados: 0, invalidos: 0, gravado: 0, tasaCero: 0, revisarFiscal: 0, conMarca: 0, conPresentacion: 0, precioAlto: 0 };
 
 // Índice para resolver dobles lecturas: código completo → fila.
 const interpretadas = preparadas.map((p) => ({ ...p, codigo: interpretarCodigo(p.fila['Product No.']) }));
@@ -429,11 +430,12 @@ for (const p of interpretadas) {
     avisosCodigo = r.avisos;
     duplicadoDe = r.duplicadoDe ?? null;
     upc = r.upc ?? null;
-    tipo = duplicadoDe ? 'duplicado' : upc ? (upc.length === 13 ? 'EAN-13' : 'UPC-A') : 'sin código';
+    tipo = duplicadoDe ? 'duplicado' : upc ? tipoDeCodigo(upc) : 'sin código';
   }
   const avisos = [...p.avisos, ...avisosCodigo];
   if (tipo === 'UPC-A') resumen.upcA += 1;
   if (tipo === 'EAN-13') resumen.ean13 += 1;
+  if (tipo === 'EAN-8') resumen.ean8 += 1;
   if (tipo === 'PLU') resumen.plu += 1;
   if (tipo === 'inválido' || tipo === 'sin código') { resumen.sinCodigo += 1; if (tipo === 'inválido') resumen.invalidos += 1; }
   if (avisosCodigo.some((a) => /expandido/.test(a))) resumen.upcE += 1;
@@ -489,7 +491,7 @@ const lineasResumen = [
   `  a importar: ${resumen.importables} (crear ${plan.crear.length}) · excluidos: ${resumen.excluidos}`,
   '',
   'Códigos:',
-  `  UPC-A ${resumen.upcA} · EAN-13 ${resumen.ean13} · PLU (4-5 dígitos, sin barras) ${resumen.plu} · sin código ${resumen.sinCodigo} (inválidos ${resumen.invalidos})`,
+  `  UPC-A ${resumen.upcA} · EAN-13 ${resumen.ean13} · EAN-8 ${resumen.ean8} · PLU (4-5 dígitos, sin barras) ${resumen.plu} · sin código ${resumen.sinCodigo} (inválidos ${resumen.invalidos})`,
   `  UPC-E expandidos ${resumen.upcE} · dobles lecturas del escáner: duplicados descartados ${resumen.duplicados}`,
   '',
   'Descripción:',

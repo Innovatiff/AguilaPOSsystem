@@ -10,7 +10,9 @@
  *  - el gerente ve «Vendido en caja a …» y pone el precio real; las altas del
  *    mismo código (de otras cajas) van juntas y se resuelven juntas;
  *  - si el código entró al catálogo después de pintar la tarjeta, no se agrega dos veces;
- *  - ya aprobado, la caja lo vende con su precio.
+ *  - ya aprobado, la caja lo vende con su precio;
+ *  - los códigos de 8 dígitos (EAN-8): el del catálogo se vende, el que no está
+ *    abre la misma ventana y uno mal leído se rechaza.
  */
 const c = require('./comun.cjs');
 
@@ -19,6 +21,8 @@ const CLAVE_ALTAS = 'aguila.caja.altasPedidas';
 const SALSA = '075012345609'; // UPC-A, no está en el catálogo
 const GALLETAS = '7501055300129'; // EAN-13
 const JARRITOS = '062839001153'; // lo pidieron 9 veces
+const CHICLE = '75012342'; // EAN-8 (8 dígitos), en el catálogo
+const EAN8_NUEVO = '96385074'; // EAN-8 que no está en el catálogo
 
 const abierto = (page) => page.locator('dialog[open]').last();
 async function pulsarEnDialogo(page, texto) {
@@ -381,6 +385,26 @@ function altaSembrada({ upc, nombre, marca = null, presentacion = '', quien, nom
   await page.waitForTimeout(300);
   v.ok('ya aprobado, el código se vende como producto, a $3.99, sin la ventana',
     /Salsa picante/.test((await lineas(page))[0]) && /\$3\.99/.test((await lineas(page))[0]) && (await page.locator('dialog[open]').count()) === 0, (await lineas(page))[0]);
+
+  // ---- 16) códigos de 8 dígitos (EAN-8)
+  await c.sembrarProducto('p-chicle', { upc: CHICLE, nombre: 'CHICLE MENTA', marca: 'CANELS', presentacion: '4pz', precioCentavos: 75, tiendas: ['talbot'], tokensBusqueda: c.tokens('CHICLE MENTA', 'CANELS') });
+  await escribirEnCaja(page, 'chicle', false);
+  await page.waitForFunction(() => /CHICLE MENTA/.test(document.querySelector('#sugerencias:not([hidden])')?.textContent ?? ''), null, { timeout: 20000 });
+  await page.keyboard.press('Escape');
+  await escribirEnCaja(page, CHICLE);
+  await esperarLineas(page, 2);
+  await page.waitForTimeout(300);
+  v.ok('un EAN-8 del catálogo se vende al escanearlo, a su precio, sin la ventana',
+    /CHICLE MENTA/.test((await lineas(page))[1]) && /\$0\.75/.test((await lineas(page))[1]) && (await page.locator('dialog[open]').count()) === 0, (await lineas(page))[1]);
+  await escribirEnCaja(page, EAN8_NUEVO);
+  await page.waitForSelector(NUEVO);
+  v.ok('un EAN-8 que no está en el catálogo abre «Producto nuevo» con ese código', (await abierto(page).innerText()).includes(`El código ${EAN8_NUEVO} no está en el catálogo.`), (await abierto(page).innerText()).slice(0, 120));
+  await page.keyboard.press('Escape');
+  await esperarSinDialogo(page);
+  await escribirEnCaja(page, '96385075'); // el mismo con el último dígito mal
+  await page.waitForFunction(() => /Código no válido \(96385075\)/.test(document.getElementById('avisos-pos')?.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+  v.ok('un EAN-8 mal leído (verificador incorrecto) se rechaza y no agrega nada',
+    /Código no válido \(96385075\)\. Vuelve a escanearlo\./.test(await page.textContent('#avisos-pos')) && (await lineas(page)).length === 2 && (await page.locator('dialog[open]').count()) === 0, await page.textContent('#avisos-pos'));
 
   v.terminar(errores);
   await browser.close();

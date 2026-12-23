@@ -143,8 +143,9 @@ service cloud.firestore {
     function productoValido(d) {
       let lb = d.get('precioPorLbCentavos', null);
       return camposProductoValidos(d)
-        // UPC-A de 12 dígitos o EAN-13 de 13 (un EAN-13 que empieza por 0 se guarda como UPC-A de 12)
-        && (d.upc == null || (d.upc is string && d.upc.matches('^([0-9]{12}|[1-9][0-9]{12})$')))
+        // UPC-A de 12 dígitos, EAN-13 de 13 (un EAN-13 que empieza por 0 se guarda como UPC-A de 12)
+        // o EAN-8 de 8 que empiece por 2 a 9 (con 0 o 1 sería un UPC-E, que se guarda expandido a 12)
+        && (d.upc == null || (d.upc is string && d.upc.matches('^([0-9]{12}|[1-9][0-9]{12}|[2-9][0-9]{7})$')))
         && (d.plu == null || (d.plu is string && d.plu.matches('^[0-9]{4,5}$')))
         && esTextoNoVacio(d.nombre, 80)
         && esTextoONulo(d.marca, 60)
@@ -536,7 +537,7 @@ service cloud.firestore {
       let p = propuesta;
       return p is map
         && exactamente(p, camposPropuesta())
-        && (p.upc == null || (p.upc is string && p.upc.matches('^([0-9]{12}|[1-9][0-9]{12})$')))
+        && (p.upc == null || (p.upc is string && p.upc.matches('^([0-9]{12}|[1-9][0-9]{12}|[2-9][0-9]{7})$')))
         && (p.plu == null || (p.plu is string && p.plu.matches('^[0-9]{4,5}$')))
         && esTextoNoVacio(p.nombre, 80)
         && esTextoONulo(p.marca, 60)

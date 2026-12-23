@@ -308,6 +308,8 @@ describe('reglas · app Catálogo y acceso con correo + NIP', () => {
       await assertSucceeds(setDoc(doc(contexto(MARIA), 'solicitudes/s1'), solicitudAlta(MARIA)));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { producto: { ...propuesta(), precioCentavos: 549 } })));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { producto: propuesta({ upc: '123' }) })));
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'solicitudes/s-ean8'), solicitudAlta(MARIA, { producto: propuesta({ upc: '75012342' }) })), 'un alta con EAN-8');
+      await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { producto: propuesta({ upc: '06742708' }) })), 'ocho dígitos que empiezan por 0: sería un UPC-E sin expandir');
       await assertFails(setDoc(doc(contexto(LUIS), 'solicitudes/s2'), solicitudAlta(LUIS)));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(LUIS)));
       await assertFails(setDoc(doc(contexto(MARIA), 'solicitudes/s2'), solicitudAlta(MARIA, { estado: 'aprobada' })));

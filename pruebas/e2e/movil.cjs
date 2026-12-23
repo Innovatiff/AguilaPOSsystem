@@ -1,7 +1,7 @@
 /**
  * Teléfono (cámara falsa de Chromium con un código real):
  * - el personal consulta precios en caja/consulta.html: escanea con la cámara
- *   (UPC-A, EAN-13 y un código que no está) o busca por nombre;
+ *   (UPC-A, EAN-13, EAN-8 y un código que no está) o busca por nombre;
  * - el administrador usa el back office en el teléfono: menú plegable,
  *   resultados como tarjetas, ficha al tocar, editor, escáner y alta de un
  *   producto desde un código que no está, que la consulta encuentra enseguida.
@@ -38,6 +38,9 @@ async function abrirProductosAdmin(browser) {
   return sesion;
 }
 
+/** EAN-8 válido (prefijo 750, México). */
+const EAN8 = '75012342';
+
 (async () => {
   const v = c.verificador('movil');
   await c.borrarTodo();
@@ -48,8 +51,9 @@ async function abrirProductosAdmin(browser) {
   await c.sembrarProducto('p-valentina', { upc: '7501234567893', nombre: 'SALSA PICANTE', marca: 'VALENTINA', presentacion: '370mL', precioCentavos: 349, tiendas: ['talbot', 'erie'], tokensBusqueda: c.tokens('SALSA PICANTE', 'VALENTINA') });
   const erroresTotales = [];
 
-  // videos para la cámara falsa: un UPC del catálogo, otro que no existe y un EAN-13
+  // videos para la cámara falsa: un UPC del catálogo, otro que no existe, un EAN-13 y un EAN-8
   const generador = await c.abrirNavegador();
+  const videoEAN8 = await generarVideoUPC(generador, EAN8, path.join(c.SALIDA, 'camara-ean8.y4m'));
   const videoTajin = await generarVideoUPC(generador, '633148100013', path.join(c.SALIDA, 'camara-tajin.y4m'));
   const videoNuevo = await generarVideoUPC(generador, '036000291452', path.join(c.SALIDA, 'camara-nuevo.y4m'));
   const videoEAN = await generarVideoUPC(generador, '7501234567893', path.join(c.SALIDA, 'camara-ean13.y4m'));
@@ -193,6 +197,52 @@ async function abrirProductosAdmin(browser) {
   const detalleEAN = c.texto(await page.innerText('#detalle'));
   v.ok('en el back office la cámara lee el EAN-13 y abre su ficha; la etiqueta lleva código de barras EAN-13', /SALSA PICANTE.*\$3\.49.*7501234567893 · EAN-13/.test(detalleEAN) && (await page.$$('#detalle-etiqueta svg.ean13')).length === 1, detalleEAN.slice(0, 160));
   await page.screenshot({ path: `${c.SALIDA}/movil-detalle-ean13.png` });
+  erroresTotales.push(...admin.errores);
+  await admin.ctx.close();
+  await browser.close();
+
+  // ---- 4) teléfono con la cámara apuntando a un EAN-8 (8 dígitos: productos chicos, p. ej. los 750… de México)
+  await c.sembrarProducto('p-chicle', { upc: EAN8, nombre: 'CHICLE MENTA', marca: 'CANELS', presentacion: '4pz', precioCentavos: 75, tiendas: ['talbot', 'erie'], tokensBusqueda: c.tokens('CHICLE MENTA', 'CANELS') });
+  browser = await c.abrirNavegador({ args: argumentosCamaraFalsa(videoEAN8) });
+  empleada = await abrirConsulta(browser);
+  tarjeta = await escanearEnConsulta(empleada.page);
+  v.ok('la consulta lee un EAN-8 y muestra su precio', tarjeta.nombre === 'CANELS CHICLE MENTA' && tarjeta.precio === '$0.75' && new RegExp(`${EAN8} · EAN-8`).test(tarjeta.datos), JSON.stringify(tarjeta));
+  erroresTotales.push(...empleada.errores);
+  await empleada.ctx.close();
+
+  admin = await abrirProductosAdmin(browser);
+  page = admin.page;
+  await page.click('#btn-escanear');
+  await page.waitForSelector('#detalle[open]', { timeout: 30000 });
+  const detalleEAN8 = c.texto(await page.innerText('#detalle'));
+  // Las barras de la etiqueta, módulo por módulo, contra la secuencia del símbolo (la que ZXing acaba de leer).
+  const dibujo = await page.evaluate(async (codigo) => {
+    const { modulosGTIN } = await import('./js/upca.js');
+    const svg = document.querySelector('#detalle-etiqueta svg.ean8');
+    if (!svg) return null;
+    const estilo = getComputedStyle(document.documentElement);
+    const mm = (variable) => Number.parseFloat(estilo.getPropertyValue(variable));
+    const X = mm('--barcode-modulo');
+    const silencio = mm('--quiet-zone');
+    const bits = new Array(67).fill('0');
+    const altos = new Set();
+    for (const barra of svg.querySelectorAll('rect[fill="#000"]')) {
+      const desde = Math.round((Number(barra.getAttribute('x')) - silencio) / X);
+      const cuantos = Math.round(Number(barra.getAttribute('width')) / X);
+      for (let k = desde; k < desde + cuantos; k += 1) bits[k] = '1';
+      altos.add(barra.getAttribute('height'));
+    }
+    return {
+      igual: bits.join('') === modulosGTIN(codigo), modulos: bits.length, alturas: altos.size, tipo: svg.dataset.tipo, codigo: svg.dataset.upc,
+      digitos: [...svg.querySelectorAll('text')].map((t) => t.textContent).join(''),
+      ancho: svg.getAttribute('width'), esperado: `${Math.round((67 * X + 2 * silencio) * 1000) / 1000}mm`,
+    };
+  }, EAN8);
+  v.ok('en el back office la cámara lee el EAN-8 y abre su ficha', new RegExp(`CHICLE MENTA.*\\$0\\.75.*${EAN8} · EAN-8`).test(detalleEAN8), detalleEAN8.slice(0, 160));
+  v.ok('su etiqueta lleva el código EAN-8: 67 módulos con las guardas más largas, sus 8 dígitos debajo y más angosto que un UPC',
+    !!dibujo && dibujo.igual && dibujo.modulos === 67 && dibujo.alturas === 2 && dibujo.tipo === 'EAN-8' && dibujo.codigo === EAN8 && dibujo.digitos === EAN8 && dibujo.ancho === dibujo.esperado,
+    JSON.stringify(dibujo));
+  await page.screenshot({ path: `${c.SALIDA}/movil-detalle-ean8.png` });
   erroresTotales.push(...admin.errores);
   await admin.ctx.close();
   await browser.close();

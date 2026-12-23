@@ -149,13 +149,18 @@ describe('reglas de Firestore', () => {
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { precioCentavos: -1 })));
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { precioCentavos: 0 })));
     });
-    it('acepta UPC-A de 12 dígitos, EAN-13 de 13 y null; rechaza otras longitudes y el EAN-13 con cero inicial', async () => {
+    it('acepta UPC-A de 12 dígitos, EAN-13 de 13, EAN-8 de 8 y null; rechaza otras longitudes, el EAN-13 con cero inicial y 8 dígitos que empiecen por 0 o 1', async () => {
       const db = contexto(JEFA);
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { upc: '12345' })));
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { upc: '0633148100013' })));
       await assertFails(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { upc: '75012345678931' })));
       await assertSucceeds(setDoc(doc(db, 'products/p2'), productoDemo(JEFA, { upc: '7501234567893' })));
       await assertSucceeds(setDoc(doc(db, 'products/p3'), productoDemo(JEFA, { upc: null })));
+      await assertSucceeds(setDoc(doc(db, 'products/p4'), productoDemo(JEFA, { upc: '75012342' })), 'EAN-8');
+      await assertFails(setDoc(doc(db, 'products/p5'), productoDemo(JEFA, { upc: '06742708' })), 'un UPC-E se guarda expandido a 12 dígitos');
+      await assertFails(setDoc(doc(db, 'products/p5'), productoDemo(JEFA, { upc: '10000212' })));
+      await assertFails(setDoc(doc(db, 'products/p5'), productoDemo(JEFA, { upc: '7501234' })));
+      await assertFails(setDoc(doc(db, 'products/p5'), productoDemo(JEFA, { upc: '750123421' })));
     });
     it('rechaza enumeraciones fuera de rango', async () => {
       const db = contexto(JEFA);

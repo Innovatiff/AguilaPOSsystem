@@ -9,7 +9,7 @@ const { BASE } = require('./comun.cjs');
 
 /**
  * @param {import('playwright').Browser} browser navegador ya abierto (sin cámara falsa)
- * @param {string} upc 12 dígitos (UPC-A) o 13 (EAN-13)
+ * @param {string} upc 12 dígitos (UPC-A), 13 (EAN-13) u 8 (EAN-8)
  * @param {string} ruta archivo .y4m de salida
  */
 async function generarVideoUPC(browser, upc, ruta, { ancho = 640, alto = 480, cuadros = 2 } = {}) {
