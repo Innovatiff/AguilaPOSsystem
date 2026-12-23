@@ -588,9 +588,11 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
 - **Stock**: what each sale takes out of the store's stock goes to the server
   only after the sale is there (the rules require it). Until then it is noted
   on the computer (`aguila.pos.salidas.<caja>`), so it survives a reload or a
-  restart, and it is sent exactly once. After hours without internet that is
-  one line per product sold: signing out waits on "Enviando…" until those
-  have left too (they belong to that cashier's session).
+  restart, and the register sends it once. After hours without internet that
+  is one line per product sold: signing out waits on "Enviando…" until those
+  have left too (they belong to that cashier's session). Sending it once is
+  not the same as the server counting it once: see *Known gaps in stock after
+  an outage* below.
 - **Turning the computer off at the worst moment**: a sale or a cash movement
   is written to the browser's database on that computer *before* its receipt
   prints (`enDisco` in `js/caja.js`; it normally takes a few hundredths of a
@@ -634,6 +636,43 @@ Two things staff should know: the unsent tickets live in that browser, so
 enviar"**; and a power cut can still take what Windows had not written to
 disk in the last few seconds, so a battery backup (UPS) for the register
 computers and the router is worth having.
+
+#### Known gaps in stock after an outage
+
+Parked until after the December rush. None of them touches sales, money,
+receipts or shift totals: only a product's stock (`vendidoTienda`), and
+counting the product again (`contadoEn`) puts it right.
+
+- **A stock movement is the one write that is not safe to repeat.** It is an
+  `increment`, and Firestore sends again whatever it has not seen confirmed. If
+  the connection dies between the server applying a movement and the register
+  hearing about it, that movement is counted twice.
+- **A refused write ahead of it in the queue** (found on 23 December 2026,
+  rehearsing an update; the version that was live that day does the same). If
+  the connection goes mute with writes on their way, the server has them but
+  the register never hears so. When the internet returns Firestore sends them
+  again and the rules refuse them, because sales and `eventos/` cannot be
+  modified. Each refusal closes the write stream, and Firestore sends again
+  everything that was queued behind the refused write. The **emulator** applies
+  what was queued behind a refused write before it closes the stream, so the
+  stock movement of a sale made during the outage is applied once more for
+  every refusal ahead of it: in the test one Tajín sold took three out of stock
+  (`vendidoTienda` 1 → 4). Whether the real service also applies them is not
+  known, and it cannot be tried without writing to production. Cutting the
+  network at a quiet moment, with nothing on its way, never shows it (that is
+  what `sinred` does), so the suite is green.
+  To see it: sell with internet, hang the network the instant that sale is on
+  the server, reload the register, sell a product that has stock, and bring
+  the network back leaving the mute connections open.
+- **The fix for both** is to make the movement safe to repeat: a transaction
+  that reads the product's stock and skips a movement already recorded in
+  `ultimoMovimiento` (a transaction does not go through the write queue), or a
+  marker per sale that the rules check. Waiting for the queue to be empty
+  before sending a movement (`esperarEnvios`) would cover the second case only.
+- Also parked: a restart after closing a shift without internet can take a
+  sale out of stock on top of a count made in between, and a damaged browser
+  database keeps the sales made without internet only in memory, with no
+  warning.
 
 ### New product (unknown barcode)
 
