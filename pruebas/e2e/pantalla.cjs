@@ -146,11 +146,16 @@ async function salirDePantallaCompleta(cliente) {
   await cliente.keyboard.press('Escape');
   await page.waitForFunction(() => document.getElementById('entrada-texto')?.textContent === '', null, { timeout: 10000 });
   // F12 en la pantalla del cliente: se cancela (el navegador no abre las herramientas de desarrollo) y no pasa a la caja.
-  const f12 = cliente.evaluate(() => new Promise((listo) => {
-    window.addEventListener('keydown', (e) => setTimeout(() => listo(e.defaultPrevented), 0), { once: true, capture: true });
-  }));
+  // Primero se deja puesto quien escucha (y se espera a que esté): si la tecla llegara antes, nadie la vería
+  // y la prueba se quedaría esperando para siempre.
+  await cliente.evaluate(() => {
+    window.__f12 = new Promise((listo) => {
+      window.addEventListener('keydown', (e) => setTimeout(() => listo(e.defaultPrevented), 0), { once: true, capture: true });
+    });
+  });
   await cliente.keyboard.press('F12');
-  v.ok('F12 en la pantalla del cliente no llega al navegador ni a la caja', (await f12) === true && (await page.locator('dialog[open]').count()) === 0 && (await page.textContent('#entrada-texto')) === '');
+  const f12 = await Promise.race([cliente.evaluate(() => window.__f12), espera(10000).then(() => 'la tecla no llegó a la página')]);
+  v.ok('F12 en la pantalla del cliente no llega al navegador ni a la caja', f12 === true && (await page.locator('dialog[open]').count()) === 0 && (await page.textContent('#entrada-texto')) === '', String(f12));
   v.ok('y ahí tampoco se abre el menú del botón derecho',
     await cliente.evaluate(() => !document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))));
 
