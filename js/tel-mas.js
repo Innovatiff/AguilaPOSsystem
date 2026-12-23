@@ -7,6 +7,7 @@ import { h } from './dom.js';
 import { t, idioma, guardarIdioma } from './idioma.js';
 import { crearVista, abrirHoja, confirmar, abrir, seccion, fila, listaDeFilas, chip, boton, unaVezPorCuadro } from './tel-ui.js';
 import { datos, alCambiar } from './tel-datos.js';
+import { haySinEnviar } from './tel-piezas.js';
 
 /** Páginas que siguen en su versión de computadora (mismos nombres que su menú): [icono, nombre, dirección]. */
 const enComputadora = () => [
@@ -116,7 +117,16 @@ export function vistaMas() {
       fila({
         icono: 'salir', tono: 'alerta', titulo: t('Cerrar sesión'), flecha: false, datos: { ir: 'salir' },
         alTocar: async () => {
-          if (await confirmar({ titulo: t('Cerrar sesión'), texto: t('¿Cerrar la sesión en este teléfono?'), aceptar: t('Cerrar sesión') })) abrir('salir');
+          // Lo guardado sin señal sale con la sesión abierta: al cerrarla se queda esperando en el teléfono.
+          const sinEnviar = haySinEnviar();
+          if (await confirmar({
+            titulo: t('Cerrar sesión'),
+            texto: sinEnviar
+              ? t('Hay cambios guardados sin señal que todavía no se han enviado. Si cierras la sesión ahora, no se enviarán hasta que vuelvas a entrar en este teléfono. Es mejor esperar a tener conexión.')
+              : t('¿Cerrar la sesión en este teléfono?'),
+            aceptar: sinEnviar ? t('Cerrar de todos modos') : t('Cerrar sesión'),
+            peligro: sinEnviar,
+          })) abrir('salir');
         },
       }),
     ]));

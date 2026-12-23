@@ -8,18 +8,19 @@
 import { h } from './dom.js';
 import { t } from './idioma.js';
 import { dinero, fechaCorta, fechaLarga, formatearDuracion, inicioDia, sumarDias, diasEntre } from './bo.js';
-import { leerTurnosEntre } from './pos-datos.js';
+import { leerTurnosConOrigen } from './pos-datos.js';
 import { ventasNetas } from './turnos.js';
 import { METODOS_PAGO, nombreMetodo, formatearPeso, formatearLibras } from './ticket.js';
 import { nombreDepartamentoPorId } from './config-pos.js';
 import { mensajeError } from './auth.js';
+import { avisar } from './avisos.js';
 import { periodoDe, ajustarRango, calcularReporte, productosMasVendidos, departamentosDe, promedioDe } from './tel-calculos.js';
 import {
   abrirPantalla, abrirHoja, registrarPantalla, seccion, datos as listaDatos, boton, botonBarra, segmentado, campo, entrada, selector, vacio, esqueleto,
   unaVezPorCuadro, kpi, fila, listaDeFilas, graficaTactil, partesConLeyenda,
 } from './tel-ui.js';
 import { datos, alCambiar } from './tel-datos.js';
-import { COLOR_METODO, ticketsS, turnosS, articulosS } from './tel-piezas.js';
+import { COLOR_METODO, ticketsS, turnosS, articulosS, avisosDeContexto, textoDeRango, diaDeRango } from './tel-piezas.js';
 
 const PERIODOS = ['hoy', 'semana', 'mes', 'pasado'];
 const MAXIMO_DIAS = 366;
@@ -39,7 +40,11 @@ function pantallaReportes() {
     nombre: 'reportes',
     construir(pantalla) {
       const [desdeInicial, hastaInicial] = periodoDe('mes', datos.dia);
-      const estado = { periodo: 'mes', desde: desdeInicial, hasta: hastaInicial, tienda: '', caja: '', turnos: [], listos: false, error: null, todosLosProductos: false };
+      const estado = {
+        periodo: 'mes', desde: desdeInicial, hasta: hastaInicial, tienda: '', caja: '', turnos: [], listos: false, error: null, todosLosProductos: false,
+        /** Los turnos salieron de lo guardado en el teléfono (sin conexión): el reporte puede no estar completo. */
+        deCache: false,
+      };
       let carga = 0;
 
       const periodos = segmentado([['hoy', t('Hoy')], ['semana', t('7 días')], ['mes', t('Este mes')], ['pasado', t('Mes pasado')]], estado.periodo, (valor) => {
@@ -55,19 +60,25 @@ function pantallaReportes() {
 
       const grafica = graficaTactil({ descripcion: t('Ventas por día del periodo') });
 
-      async function cargar() {
+      /** Lee los turnos del periodo. `callado`: sin volver a «cargando» (para poner al día lo que ya se ve). */
+      async function cargar({ callado = false } = {}) {
         const esta = ++carga;
         periodos.fijar(estado.periodo === 'fechas' ? null : estado.periodo);
-        estado.listos = false;
-        estado.error = null;
-        estado.todosLosProductos = false;
-        pintar();
+        if (!callado) {
+          estado.listos = false;
+          estado.error = null;
+          estado.todosLosProductos = false;
+          pintar();
+        }
         try {
-          const leidos = await leerTurnosEntre(inicioDia(estado.desde), inicioDia(sumarDias(estado.hasta, 1)));
+          const leidos = await leerTurnosConOrigen(inicioDia(estado.desde), inicioDia(sumarDias(estado.hasta, 1)));
           if (esta !== carga) return; // ya se pidió otro periodo: estos números no son los de la pantalla
-          estado.turnos = leidos;
+          estado.turnos = leidos.turnos;
+          estado.deCache = leidos.desdeCache;
+          estado.error = null;
         } catch (error) {
           if (esta !== carga) return;
+          if (callado) return; // se queda lo que había, con su aviso
           estado.turnos = [];
           estado.error = error;
         }
@@ -82,7 +93,7 @@ function pantallaReportes() {
           filtrosPintados = nFiltros;
           pantalla.fijarAcciones(botonBarra('calendario', t('Elegir fechas'), elegirFechas), botonBarra('filtro', t('Filtros'), elegirFiltros, nFiltros));
         }
-        pantalla.fijarTitulo(t('Reportes'), estado.desde === estado.hasta ? fechaLarga(estado.desde) : `${fechaCorta(estado.desde)} – ${fechaCorta(estado.hasta)}`);
+        pantalla.fijarTitulo(t('Reportes'), estado.desde === estado.hasta ? fechaLarga(estado.desde) : textoDeRango(estado.desde, estado.hasta, datos.dia));
         if (estado.error) {
           pantalla.cuerpo.replaceChildren(h('div', { class: 'tj' }, vacio('alerta', t('No se pudieron cargar los turnos: {error}', { error: mensajeError(estado.error) }))));
           return;
@@ -97,8 +108,10 @@ function pantallaReportes() {
         const notaAbiertos = c.abiertos.length === 0 ? null : h('p', { class: 'nota nota--aviso', dataset: { zona: 'abiertos' }, text: c.abiertos.length === 1
           ? t('1 turno del periodo sigue abierto y todavía no entra en el reporte: se suma cuando se cierra.')
           : t('{n} turnos del periodo siguen abiertos y todavía no entran en el reporte: se suman cuando se cierran.', { n: c.abiertos.length }) });
+        // Sin conexión (lo guardado en el teléfono) u otra zona horaria: se dice antes que los números.
+        const contexto = avisosDeContexto({ deCache: estado.deCache });
         if (c.cerrados.length === 0) {
-          pantalla.cuerpo.replaceChildren(notaAbiertos, h('div', { class: 'tj' }, vacio('reporte', t('No hay turnos cerrados en este periodo.'))));
+          pantalla.cuerpo.replaceChildren(...[...contexto, notaAbiertos, h('div', { class: 'tj' }, vacio('reporte', t('No hay turnos cerrados en este periodo.')))].filter(Boolean));
           return;
         }
 
@@ -215,7 +228,7 @@ function pantallaReportes() {
         ])));
 
         pantalla.cuerpo.replaceChildren(...[
-          notaAbiertos, kpis, secDias, secPagos, secPersonas, secCajas, secProductos, secDeptos, secImpuestos, secControl,
+          ...contexto, notaAbiertos, kpis, secDias, secPagos, secPersonas, secCajas, secProductos, secDeptos, secImpuestos, secControl,
           h('p', { class: 'nota nota--centro' }, `${t('Para descargar el reporte (CSV) o imprimirlo:')} `,
             h('a', { class: 'enlace enlace--dato', href: `../reportes.html?desde=${estado.desde}&hasta=${estado.hasta}`, text: t('Reportes en la computadora') })),
         ].filter(Boolean));
@@ -234,13 +247,17 @@ function pantallaReportes() {
                 if (desde.value && hasta.value) hoja.cerrar(ajustarRango(desde.value, hasta.value, MAXIMO_DIAS));
               } }),
             );
-            return h('div', { class: 'campos-2' }, campo(t('Desde'), desde), campo(t('Hasta'), hasta));
+            return [
+              h('div', { class: 'campos-2' }, campo(t('Desde'), desde), campo(t('Hasta'), hasta)),
+              h('p', { class: 'nota', text: t('Como máximo {n} días a la vez.', { n: MAXIMO_DIAS }) }),
+            ];
           },
         }).then((rango) => {
           if (!rango) return;
           estado.desde = rango.desde;
           estado.hasta = rango.hasta;
           estado.periodo = PERIODOS.find((clave) => periodoDe(clave, datos.dia).join() === [rango.desde, rango.hasta].join()) ?? 'fechas';
+          if (rango.recortado) avisar(t('Se muestran como máximo {n} días: desde el {desde}.', { n: MAXIMO_DIAS, desde: diaDeRango(rango.desde, rango.desde, rango.hasta, datos.dia) }), 'info');
           cargar();
         });
       }
@@ -270,6 +287,10 @@ function pantallaReportes() {
       }
 
       pantalla.alCerrar(alCambiar(['config', 'tiendas'], pintar));
+      // Lo leído sin conexión se vuelve a pedir en cuanto el servidor contesta.
+      pantalla.alCerrar(alCambiar('conexion', () => {
+        if (estado.deCache || estado.error) cargar({ callado: !estado.error });
+      }));
       cargar();
     },
   });

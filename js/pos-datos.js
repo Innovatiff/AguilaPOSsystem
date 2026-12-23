@@ -283,9 +283,19 @@ export function observarTurnosAbiertos(alCambiar, alFallar) {
 
 /** Turnos que se abrieron entre dos fechas (Date; `hasta` excluida), del más antiguo al más reciente. */
 export async function leerTurnosEntre(desde, hasta) {
+  return (await leerTurnosConOrigen(desde, hasta)).turnos;
+}
+
+/**
+ * Lo mismo, diciendo además de dónde salió la lista: `desdeCache` es true si la
+ * contestó lo guardado en el equipo (sin conexión) y, por tanto, puede no estar
+ * completa. Lo usa la app de teléfono, que se abre sin internet, para avisarlo.
+ * @returns {Promise<{ turnos: object[], desdeCache: boolean }>}
+ */
+export async function leerTurnosConOrigen(desde, hasta) {
   const r = await getDocs(query(collection(db, 'turnos'),
     where('abiertoEn', '>=', Timestamp.fromDate(desde)), where('abiertoEn', '<', Timestamp.fromDate(hasta)), orderBy('abiertoEn')));
-  return r.docs.map(conId);
+  return { turnos: r.docs.map(conId), desdeCache: r.metadata.fromCache };
 }
 
 export function observarTurno(id, alCambiar, alFallar) {
@@ -403,7 +413,13 @@ export async function leerTurnoCompleto(turnoId, { servidor = false } = {}) {
     leerDocs(query(collection(db, 'ventas'), where('turno', '==', turnoId))),
     leerDocs(query(collection(db, 'movimientosCaja'), where('turno', '==', turnoId))),
   ]);
-  return { turno: turno.exists() ? conId(turno) : null, ventas: ventas.docs.map(conId), movimientos: movimientos.docs.map(conId) };
+  return {
+    turno: turno.exists() ? conId(turno) : null,
+    ventas: ventas.docs.map(conId),
+    movimientos: movimientos.docs.map(conId),
+    // true si algo de lo leído salió de lo guardado en el equipo (sin conexión): puede faltar lo último.
+    desdeCache: turno.metadata.fromCache || ventas.metadata.fromCache || movimientos.metadata.fromCache,
+  };
 }
 
 /**
@@ -553,10 +569,13 @@ export async function historialDeCancelacion({ turno, importeCentavos, fecha }) 
   return candidatos[0]?.ticket ? eventosDeTicket(candidatos[0].ticket) : [];
 }
 
-/** Ventas y devoluciones de un rango de días ("AAAA-MM-DD", ambos incluidos), en vivo. */
+/**
+ * Ventas y devoluciones de un rango de días ("AAAA-MM-DD", ambos incluidos), en vivo.
+ * `alCambiar(lista, { desdeCache })`: `desdeCache` es true mientras la lista sea la guardada en el equipo.
+ */
 export function observarVentasEntre(desde, hasta, alCambiar, alFallar) {
   return onSnapshot(query(collection(db, 'ventas'), where('dia', '>=', desde), where('dia', '<=', hasta)), { includeMetadataChanges: true }, (r) => {
-    alCambiar(r.docs.map((d) => ({ ...conDatos(d), pendiente: d.metadata.hasPendingWrites })));
+    alCambiar(r.docs.map((d) => ({ ...conDatos(d), pendiente: d.metadata.hasPendingWrites })), { desdeCache: r.metadata.fromCache });
   }, alFallar);
 }
 

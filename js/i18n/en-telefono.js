@@ -10,11 +10,18 @@ export const TELEFONO = Object.freeze({
   'Esta app necesita JavaScript.': 'This app needs JavaScript.',
   'Esta app es solo para administradores. Para vender, usa la caja; para ver un precio, la consulta de precios; para el catálogo, la app Catálogo.':
     'This app is for administrators only. To sell, use the register; to check a price, use the price check; for the catalog, use the Catalog app.',
-  'No se pudieron cargar algunos datos: {detalle}': 'Some data could not be loaded: {detalle}',
+  'Algunos datos dejaron de actualizarse: {detalle} Ve a «Hoy» y toca el aviso para reintentar.':
+    'Some data stopped updating: {detalle} Go to “Today” and tap the notice to retry.',
+  'Algunos datos dejaron de actualizarse': 'Some data stopped updating',
+  '{error} Lo que ves puede estar atrasado: toca aquí para reintentar.': '{error} What you see may be out of date: tap here to retry.',
+  'Sin actualizar': 'Not updating',
+  'Sin conexión: se muestra lo guardado en este teléfono. Puede faltar lo más reciente; se pone al día solo cuando vuelva el internet.':
+    'Offline: showing what is saved on this phone. The latest activity may be missing; it updates by itself when the internet is back.',
+  'Este teléfono está en otra zona horaria ({zona}). «Hoy», los días y las horas que ves siguen la hora del teléfono, no la de la tienda (Ontario): los totales por día pueden no coincidir con los de la computadora de la tienda.':
+    'This phone is in another time zone ({zona}). “Today”, the days and the times you see follow the phone’s clock, not the store’s (Ontario): daily totals may not match the ones on the store computer.',
   'Más ({n} solicitudes pendientes)': 'More ({n} pending requests)',
   'Atrás': 'Back',
   'Borrar la búsqueda': 'Clear search',
-  'Se muestra lo último que este teléfono recibió.': 'Showing the last data this phone received.',
   'Filtros': 'Filters',
   'Quitar filtros': 'Clear filters',
   'Aplicar': 'Apply',
@@ -64,6 +71,7 @@ export const TELEFONO = Object.freeze({
   'Ningún turno coincide con los filtros.': 'No shift matches the filters.',
   'Desde las {hora}': 'Since {hora}',
   'turno|hasta ahora': 'so far',
+  'Abierta desde el {dia}': 'Open since {dia}',
   'Vendido hasta ahora': 'Sold so far',
   'Ventas en efectivo': 'Cash sales',
   'Devoluciones en efectivo': 'Cash refunds',
@@ -80,10 +88,22 @@ export const TELEFONO = Object.freeze({
   'Ver el corte Z': 'View Z report',
   Verificar: 'Verify',
   'Cerrado desde el teléfono': 'Closed from the phone',
+  'ej. 154.50': 'e.g. 154.50',
+  'Cerrar sin contar': 'Close without count',
+  'Contar primero': 'Count first',
+  'No escribiste el efectivo contado. Sin él, el turno queda «sin conteo» y no se sabrá si la caja cuadró.':
+    'You did not enter the counted cash. Without it, the shift is saved as “not counted” and nobody will know whether the drawer balanced.',
+  'El cierre del turno de {cajera} no se guardó: {error}': '{cajera}’s shift close was not saved: {error}',
+  'Sin conexión: para verificar hacen falta las ventas que tiene el servidor. Inténtalo cuando vuelva el internet.':
+    'Offline: verifying needs the sales stored on the server. Try again when the internet is back.',
+  'y 1 cancelado': 'and 1 cancelled',
+  'y {n} cancelados': 'and {n} cancelled',
   'El cierre quedó en cola y se envía solo en cuanto vuelva la conexión. No lo cierres otra vez; deja la app abierta hasta que se envíe.':
     'The close is queued and will be sent by itself as soon as the connection is back. Do not close it again; leave the app open until it is sent.',
 
   // ----- productos
+  'Otra estación acaba de cambiar el precio de este producto (ahora: {precio}). Cierra esta hoja y vuelve a abrirla para verlo antes de cambiarlo.':
+    'Another station just changed this product’s price (now: {precio}). Close this sheet and open it again to see it before changing it.',
   '1 producto': '1 product',
   'Nombre, marca o código': 'Name, brand or code',
   'Escanear código de barras': 'Scan barcode',
@@ -138,8 +158,12 @@ export const TELEFONO = Object.freeze({
   'Toca el menú de los tres puntos, arriba a la derecha.': 'Tap the three-dot menu at the top right.',
   'Elige «Instalar app» o «Agregar a la pantalla principal».': 'Choose “Install app” or “Add to Home screen”.',
   '¿Cerrar la sesión en este teléfono?': 'Sign out on this phone?',
+  'Hay cambios guardados sin señal que todavía no se han enviado. Si cierras la sesión ahora, no se enviarán hasta que vuelvas a entrar en este teléfono. Es mejor esperar a tener conexión.':
+    'Some changes saved without signal have not been sent yet. If you sign out now, they will not be sent until you sign in again on this phone. It is better to wait until you are connected.',
+  'Cerrar de todos modos': 'Sign out anyway',
 
   // ----- solicitudes
+  'Solicitud rechazada{pendiente}.': 'Request rejected{pendiente}.',
   'Poner precio y agregar': 'Set price and add',
   Revisar: 'Review',
   'Quitar producto': 'Remove product',

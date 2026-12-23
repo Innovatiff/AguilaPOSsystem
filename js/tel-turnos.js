@@ -10,7 +10,7 @@ import { dinero, cuando, fechaCorta, formatearDuracion, inicioDia, sumarDias, te
 import { resumirTurno, ventasNetas, minutosTurno, diferenciasResumen, milisDe, nombreMovimiento, filasConteo } from './turnos.js';
 import { METODOS_PAGO, nombreMetodo, nombreDenominacion } from './ticket.js';
 import { centavosDesdeTexto } from './precios.js';
-import { leerTurnosEntre, leerTurnoCompleto, cerrarTurno } from './pos-datos.js';
+import { leerTurnosConOrigen, leerTurnoCompleto, cerrarTurno } from './pos-datos.js';
 import { esperarConfirmacion } from './productos.js';
 import { reciboTurno, imprimir } from './recibo.js';
 import { mensajeError } from './auth.js';
@@ -22,8 +22,8 @@ import {
   crearVista, abrirPantalla, abrirHoja, registrarPantalla, seccion, datos as listaDatos, boton, botonBarra, icono, segmentado, campo, entrada, selector,
   vacio, esqueleto, porTandas, unaVezPorCuadro, kpi, fila, listaDeFilas, mensaje, horaDe,
 } from './tel-ui.js';
-import { datos, alCambiar, nombreDeCaja, tiendaDe, leerTurnosDeHoy } from './tel-datos.js';
-import { filaDeTurno, chipsDeTurno, filaDeTransaccion, ticketsS, turnosS } from './tel-piezas.js';
+import { datos, alCambiar, nombreDeCaja, tiendaDe, leerTurnosDeHoy, hoyDeCache } from './tel-datos.js';
+import { filaDeTurno, chipsDeTurno, filaDeTransaccion, ticketsS, turnosS, avisosDeContexto, textoDeRango, diaDeRango, vigilarEnvio } from './tel-piezas.js';
 
 const PERIODOS = ['hoy', 'ayer', 'semana', 'mes'];
 const FILTROS_VACIOS = Object.freeze({ caja: '', persona: '', estado: '' });
@@ -117,11 +117,18 @@ function hojaCorte(turno, resumen, tipo) {
   });
 }
 
-/** Compara el corte guardado al cerrar con uno recalculado desde las ventas, y lo dice en una hoja. */
-function hojaVerificar(turno, recalculado, ventas, movimientos) {
+/**
+ * Compara el corte guardado al cerrar con uno recalculado desde las ventas, y lo dice en una hoja.
+ * `deCache`: las ventas salieron de lo guardado en el teléfono (sin conexión); pueden faltar, así
+ * que no se compara: diría «no cuadra» sin ser verdad.
+ */
+function hojaVerificar(turno, recalculado, ventas, movimientos, deCache = false) {
   let tipo = 'ok';
   let texto;
-  if (!turno.resumen) {
+  if (deCache) {
+    tipo = 'aviso';
+    texto = t('Sin conexión: para verificar hacen falta las ventas que tiene el servidor. Inténtalo cuando vuelva el internet.');
+  } else if (!turno.resumen) {
     tipo = 'error';
     texto = t('Este turno no tiene resumen guardado.');
   } else {
@@ -157,37 +164,65 @@ function hojaVerificar(turno, recalculado, ventas, movimientos) {
  * Cierra desde el teléfono un turno que quedó abierto (la cajera se fue sin cerrar).
  * Igual que en computadora: el corte se calcula con lo que el servidor tiene al
  * confirmar, no con lo que se leyó al abrir la pantalla; sin conexión no se cierra.
- * Resuelve 'confirmado' | 'pendiente' si se cerró, o undefined si se canceló.
+ *
+ * Cerrar sin escribir el efectivo contado se pregunta aparte, y entonces lo que
+ * queda bajo el dedo es «Contar primero»: tocar dos o tres veces en el mismo
+ * sitio (el botón «Cerrar este turno» cae justo debajo) nunca cierra un turno.
+ *
+ * `alCerrarse(resultado, promesa)` se llama cuando el cierre ya salió ('confirmado'
+ * o 'pendiente'), aunque la hoja se haya descartado mientras tanto con «atrás».
  */
-function hojaCerrarTurno(turno) {
+function hojaCerrarTurno(turno, alCerrarse) {
   return abrirHoja({
     titulo: t('Cerrar el turno de {cajera}', { cajera: turno.cajeroNombre }),
     nombre: 'cerrar-turno',
     construir(hoja) {
-      const contado = entrada({ inputmode: 'decimal', placeholder: t('Opcional, ej. 154.50'), precio: true, 'data-campo': 'contado' });
+      const contado = entrada({ inputmode: 'decimal', placeholder: t('ej. 154.50'), precio: true, 'data-campo': 'contado' });
       // Nota propuesta, editable: se guarda tal como queda (en el idioma de quien cierra).
       const nota = entrada({ maxlength: 200, value: t('Cerrado desde el teléfono'), 'data-campo': 'nota' });
       const aviso = mensaje();
       const confirmar = boton(t('Cerrar el turno'), { clase: 'btn--peligro', tipo: 'submit' });
+      confirmar.setAttribute('form', 'forma-cerrar-turno');
       const cancelar = boton(t('Cancelar'), { clase: 'btn--claro', alTocar: () => hoja.cerrar() });
+      const sinContar = boton(t('Cerrar sin contar'), { clase: 'btn--peligro', 'data-accion': 'sin-contar', alTocar: () => cerrar({ aceptaSinContar: true }) });
+      const escribir = boton(t('Contar primero'), { 'data-accion': 'contar-primero', alTocar: () => {
+        pieNormal();
+        contado.focus({ preventScroll: true });
+      } });
+      let ocupada = false;
+      const ocupar = (si) => {
+        ocupada = si;
+        for (const b of [confirmar, cancelar, sinContar, escribir]) b.disabled = si;
+      };
+      const pieNormal = () => {
+        aviso.mostrar('', '');
+        hoja.fijarPie(cancelar, confirmar);
+      };
       const forma = h('form', { novalidate: true, id: 'forma-cerrar-turno' },
         h('p', { class: 'hoja__texto', text: t('{caja} · abierto desde {desde}. La caja queda libre y el turno se cierra a tu nombre. Si la caja sigue encendida, la cajera verá que su turno se cerró.', { caja: turno.cajaNombre, desde: cuando(turno.abiertoEn) }) }),
         campo(t('Efectivo contado en el cajón ($)'), contado),
         campo(t('Nota'), nota),
         aviso);
-      confirmar.setAttribute('form', 'forma-cerrar-turno');
-      hoja.fijarPie(cancelar, confirmar);
-      forma.addEventListener('submit', async (ev) => {
-        ev.preventDefault();
+      contado.addEventListener('input', () => {
+        if (!ocupada) pieNormal();
+      });
+
+      async function cerrar({ aceptaSinContar = false } = {}) {
+        if (ocupada) return;
         let contadoCentavos = null;
         try {
           if (contado.value.trim() !== '') contadoCentavos = centavosDesdeTexto(contado.value);
         } catch (error) {
+          pieNormal();
           aviso.mostrar('error', error.message);
           return;
         }
-        confirmar.disabled = true;
-        cancelar.disabled = true;
+        if (contadoCentavos === null && !aceptaSinContar) {
+          aviso.mostrar('aviso', t('No escribiste el efectivo contado. Sin él, el turno queda «sin conteo» y no se sabrá si la caja cuadró.'));
+          hoja.fijarPie(sinContar, escribir);
+          return;
+        }
+        ocupar(true);
         try {
           let actual;
           try {
@@ -203,13 +238,27 @@ function hojaCerrarTurno(turno) {
           });
           promesa.catch(() => {});
           // 'pendiente': ya está en cola (red lenta). No es un error: otro toque mandaría un segundo cierre.
-          hoja.cerrar(await esperarConfirmacion(promesa, 10000));
+          const resultado = await esperarConfirmacion(promesa, 10000);
+          alCerrarse(resultado, promesa);
+          hoja.cerrar(resultado);
         } catch (error) {
-          aviso.mostrar('error', t('No se pudo cerrar: {error}', { error: error?.code ? mensajeError(error) : error.message }));
-          confirmar.disabled = false;
-          cancelar.disabled = false;
+          const texto = t('No se pudo cerrar: {error}', { error: error?.code ? mensajeError(error) : error.message });
+          if (hoja.abierta) {
+            ocupar(false);
+            pieNormal();
+            aviso.mostrar('error', texto);
+          } else {
+            // La hoja ya no está (se descartó mientras se cerraba): el fallo se dice igual.
+            avisar(texto, 'error', 0);
+          }
         }
+      }
+
+      forma.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        cerrar();
       });
+      pieNormal();
       return forma;
     },
   });
@@ -228,7 +277,7 @@ function filaDeMovimiento(m) {
   });
 }
 
-function pintarTurno(pantalla, { turno, ventas, movimientos }, recargar) {
+function pintarTurno(pantalla, { turno, ventas, movimientos, desdeCache = false }, recargar) {
   const abierto = turno.estado === 'abierto';
   const config = datos.config;
   const recalculado = resumirTurno({ turno, ventas, movimientos, departamentos: config.departamentos, hasta: abierto ? Date.now() : (milisDe(turno.cerradoEn) ?? Date.now()) });
@@ -253,21 +302,36 @@ function pintarTurno(pantalla, { turno, ventas, movimientos }, recargar) {
   pantalla.fijarPie(
     boton(abierto ? t('Ver el corte X') : t('Ver el corte Z'), { clase: 'btn--claro', icono: 'ventas', alTocar: () => hojaCorte(turno, resumen, tipo) }),
     abierto
-      ? boton(t('Cerrar este turno'), { clase: 'btn--peligro', alTocar: async () => {
-        const cerrado = await hojaCerrarTurno(turno);
-        if (!cerrado) return;
-        leerTurnosDeHoy();
-        if (cerrado === 'pendiente') {
-          avisar(t('El cierre quedó en cola y se envía solo en cuanto vuelva la conexión. No lo cierres otra vez; deja la app abierta hasta que se envíe.'), 'aviso', 9000);
+      ? boton(t('Cerrar este turno'), { clase: 'btn--peligro', alTocar: () => hojaCerrarTurno(turno, (resultado, promesa) => {
+        const refrescar = () => {
+          leerTurnosDeHoy();
+          if (pantalla.abierta) recargar();
+        };
+        if (resultado === 'pendiente') {
+          // Sigue en cola: el aviso se queda hasta que el servidor conteste, y entonces se dice cómo acabó.
+          const enCola = avisar(t('El cierre quedó en cola y se envía solo en cuanto vuelva la conexión. No lo cierres otra vez; deja la app abierta hasta que se envíe.'), 'aviso', 0);
+          vigilarEnvio(promesa,
+            (error) => t('El cierre del turno de {cajera} no se guardó: {error}', { cajera: turno.cajeroNombre, error: mensajeError(error) }),
+            (error) => {
+              enCola.remove();
+              if (!error) avisar(t('Turno cerrado'), 'ok');
+              refrescar();
+            });
         } else {
           avisar(t('Turno cerrado'), 'ok');
         }
-        recargar();
-      } })
-      : boton(t('Verificar'), { clase: 'btn--claro', icono: 'ok', alTocar: () => hojaVerificar(turno, recalculado, ventas, movimientos) }),
+        refrescar();
+      }) })
+      : boton(t('Verificar'), { clase: 'btn--claro', icono: 'ok', alTocar: () => hojaVerificar(turno, recalculado, ventas, movimientos, desdeCache) }),
   );
 
+  // Los tickets de la lista: ventas y devoluciones; los cancelados van aparte en el título.
+  const nCancelados = filas.filter((tx) => tx.estado === 'anulada').length;
+  const nTickets = filas.length - nCancelados;
+  const notaCancelados = nCancelados === 0 ? '' : (nCancelados === 1 ? t('y 1 cancelado') : t('y {n} cancelados', { n: nCancelados }));
+
   pantalla.cuerpo.replaceChildren(
+    ...avisosDeContexto({ deCache: desdeCache }),
     h('div', { class: 'cabeza' },
       h('p', { class: 'cabeza__rotulo', text: abierto ? t('Vendido hasta ahora') : t('Vendido') }),
       h('p', { class: 'cabeza__valor', text: dinero(resumen.totalCentavos), dataset: { cifra: 'vendido' } }),
@@ -297,7 +361,7 @@ function pintarTurno(pantalla, { turno, ventas, movimientos }, recargar) {
       deEfectivo.length
         ? listaDeFilas(deEfectivo.map(filaDeMovimiento))
         : h('p', { class: 'nota', text: t('Sin retiros, entradas ni aperturas de cajón.') })),
-    seccion(t('Tickets ({n})', { n: filas.length }), { nombre: 'tickets' },
+    seccion(t('Tickets ({n})', { n: nTickets }), { nombre: 'tickets', nota: notaCancelados },
       filas.length
         ? porTandas(filas.length, (desde, hasta, contenedor) => {
           // Una sola tarjeta que crece con cada tanda.
@@ -320,6 +384,7 @@ function pantallaTurno({ id }) {
     nombre: 'turno',
     construir(pantalla) {
       let carga = 0;
+      let deCache = false;
       const cargar = async () => {
         const esta = ++carga;
         const error = (texto) => pantalla.cuerpo.replaceChildren(h('div', { class: 'tj' }, vacio('alerta', texto)));
@@ -335,8 +400,13 @@ function pantallaTurno({ id }) {
           error(t('Ese turno no existe.'));
           return;
         }
+        deCache = leido.desdeCache === true;
         pintarTurno(pantalla, leido, cargar);
       };
+      // Lo que se leyó sin conexión se vuelve a pedir en cuanto el servidor contesta.
+      pantalla.alCerrar(alCambiar('conexion', () => {
+        if (deCache) cargar();
+      }));
       cargar();
       return esqueleto(6);
     },
@@ -357,6 +427,8 @@ export function vistaTurnos() {
     turnos: [],
     listos: false,
     error: null,
+    /** La lista salió de lo guardado en el teléfono (sin conexión): puede no estar completa. */
+    deCache: false,
   };
   let carga = 0;
 
@@ -385,6 +457,7 @@ export function vistaTurnos() {
       estado.turnos = datos.turnosDeHoy;
       estado.listos = datos.turnosDeHoyListos;
       estado.error = datos.errores.turnosDeHoy ?? null;
+      estado.deCache = datos.turnosDeHoyDeCache;
       pintar();
       return;
     }
@@ -394,9 +467,10 @@ export function vistaTurnos() {
       pintar();
     }
     try {
-      const leidos = await leerTurnosEntre(inicioDia(estado.desde), inicioDia(sumarDias(estado.hasta, 1)));
+      const leidos = await leerTurnosConOrigen(inicioDia(estado.desde), inicioDia(sumarDias(estado.hasta, 1)));
       if (esta !== carga) return; // ya se pidió otro periodo
-      estado.turnos = leidos;
+      estado.turnos = leidos.turnos;
+      estado.deCache = leidos.desdeCache;
       estado.error = null;
     } catch (error) {
       if (esta !== carga) return;
@@ -414,7 +488,7 @@ export function vistaTurnos() {
     contadorFiltros.textContent = String(nFiltros);
     btnFiltros.classList.toggle('btn-cuadro--marca', nFiltros > 0);
     btnFechas.classList.toggle('btn-cuadro--marca', estado.periodo === 'fechas');
-    vista.fijarTitulo(t('Turnos'), estado.desde === estado.hasta ? nombreDeDia(estado.desde) : `${fechaCorta(estado.desde)} – ${fechaCorta(estado.hasta)}`);
+    vista.fijarTitulo(t('Turnos'), estado.desde === estado.hasta ? nombreDeDia(estado.desde) : textoDeRango(estado.desde, estado.hasta, datos.dia));
 
     // Abiertos ahora: siempre a la vista, sea cual sea el periodo.
     const vendido = vendidoPorTurno(datos.ventas);
@@ -473,6 +547,8 @@ export function vistaTurnos() {
     }
 
     vista.cuerpo.replaceChildren(
+      // «Abiertos ahora» y lo que lleva cada caja son datos en vivo: sin conexión también son lo guardado.
+      ...avisosDeContexto({ deCache: estado.deCache || hoyDeCache() }),
       secAbiertos,
       kpis,
       seccion(t('Turnos del periodo'), { nombre: 'periodo', nota: cuantosTurnos(lista.length, estado.turnos.length) }, cuerpoLista),
@@ -493,13 +569,17 @@ export function vistaTurnos() {
             if (desde.value && hasta.value) hoja.cerrar(ajustarRango(desde.value, hasta.value, MAXIMO_DIAS_TURNOS));
           } }),
         );
-        return h('div', { class: 'campos-2' }, campo(t('Desde'), desde), campo(t('Hasta'), hasta));
+        return [
+          h('div', { class: 'campos-2' }, campo(t('Desde'), desde), campo(t('Hasta'), hasta)),
+          h('p', { class: 'nota', text: t('Como máximo {n} días a la vez.', { n: MAXIMO_DIAS_TURNOS }) }),
+        ];
       },
     }).then((rango) => {
       if (!rango) return;
       estado.desde = rango.desde;
       estado.hasta = rango.hasta;
       estado.periodo = PERIODOS.find((clave) => periodoDe(clave, datos.dia).join() === [rango.desde, rango.hasta].join()) ?? 'fechas';
+      if (rango.recortado) avisar(t('Se muestran como máximo {n} días: desde el {desde}.', { n: MAXIMO_DIAS_TURNOS, desde: diaDeRango(rango.desde, rango.desde, rango.hasta, datos.dia) }), 'info');
       cargar();
     });
   }
@@ -541,7 +621,11 @@ export function vistaTurnos() {
     if (!soloHoy() && incluyeHoy() && estado.listos) cargar({ callado: true });
     else pintar();
   });
-  alCambiar(['ventas', 'error'], pintar);
+  alCambiar(['ventas', 'error', 'red'], pintar);
+  // Lo leído sin conexión se vuelve a pedir en cuanto el servidor contesta (hoy llega solo).
+  alCambiar('conexion', () => {
+    if (!soloHoy() && estado.deCache) cargar({ callado: true });
+  });
   alCambiar('dia', () => {
     if (estado.periodo === 'fechas') return;
     [estado.desde, estado.hasta] = periodoDe(estado.periodo, datos.dia);

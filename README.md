@@ -92,8 +92,15 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   `telefono` (the admin phone app on an emulated phone over a seeded store
   day: sign-in for admins only, every tab, closing an open shift, a price
   change with its history, the camera reading a known and an unknown code,
-  approving and rejecting requests, English, and reopening with the network
-  cut),
+  approving and rejecting requests, English; what a finger must not be able
+  to do — a double tap does not close a shift, closing without a cash count
+  is asked separately; what the app must say — another station changed the
+  price, the phone is in another time zone, a read failed and is retried, a
+  save was queued or rejected later; and the network really cut: it reopens
+  with what the phone has, says so, refuses to verify or close a shift on
+  old data, and sends what was done offline when the signal returns; the
+  same with wifi that has no internet behind it, where the phone believes
+  it is online),
   plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
   with `js/config.js` pointing at the emulators, so your real config is
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
@@ -318,11 +325,14 @@ opens full screen from its own icon.
 Five tabs at the bottom:
 
 - **Hoy**: sold today in all registers (with tax, returns subtracted), tickets,
-  average ticket and tax collected; a live indicator (*En vivo*, *Conectando…*
-  or *Sin conexión*); notices for pending requests and for today's shortages
-  (tap to open them); every register with who has it open and how much it has
-  sold; sales by hour (chart with its table); payment methods; the latest
-  tickets and the shifts closed today.
+  average ticket and tax collected (a dash until the first figures arrive,
+  never a zero that is not true); a live indicator (*En vivo*, *Conectando…*,
+  *Sin conexión* or *Sin actualizar*); notices for pending requests and for
+  today's shortages (tap to open them); every register with who has it open
+  and how much it has sold (a shift left open since an earlier day is marked
+  *Abierta desde el …*); sales by hour (chart with its table); payment
+  methods; the latest tickets and the shifts closed today (by closing time,
+  so a shift opened yesterday and closed this morning is there too).
 - **Ventas**: every transaction of today, yesterday, the last 7 days or chosen
   dates (up to 31 days at a time): search by receipt number or item, filters
   (status, audit flag, payment method, register, associate), and each ticket
@@ -336,10 +346,13 @@ Five tabs at the bottom:
   cash in, payouts, then expected, counted and over/short), shows its X or Z
   report (and can print it), verifies the stored report against the sales and
   lets the admin
-  **close a shift that was left open**: counted cash (optional) and a note,
+  **close a shift that was left open**: counted cash and a note,
   stored as a forced close in the admin's name exactly as `turnos.html` does.
   Like there, the report is computed from what the server holds at that
-  moment, so closing needs a connection.
+  moment, so closing needs a connection. Closing **without** a cash count is
+  possible but asked separately (*Cerrar sin contar* / *Contar primero*, with
+  *Contar primero* where the finger already is), because a shift closed that
+  way can never be checked against the drawer.
 - **Productos**: search by name, brand or code, or scan with the camera;
   filters for pending tags and inactive products. A product shows its price,
   code, tax class, stores, last printed tag and price history. The admin can
@@ -365,6 +378,41 @@ session and the last data the phone received (Firestore's local cache), says
 *Sin conexión*, and returns to *En vivo* by itself. A price or an approval
 entered without signal is queued, the notice says *se enviará al recuperar la
 señal*, and it is sent when the signal returns.
+
+A phone is used with one thumb, on the move and on bad signal, so the app is
+built to say what it knows instead of showing a number that looks final:
+
+- **Taps.** A sheet that has just opened, and the footer of a screen that has
+  just opened, ignore taps for half a second (`GUARDA_TOQUES_MS` in
+  `js/tel-ui.js`): the second tap of a double tap would otherwise land on the
+  confirm button that appears under the finger.
+- **Saved data.** When what is on screen came from the phone's own copy
+  (offline), Hoy, Ventas, Turnos, a shift and Reportes say so above the
+  figures (*Sin conexión: se muestra lo guardado en este teléfono…*) and read
+  again by themselves when the server answers. **Verificar** does not compare
+  a stored report against saved sales (it would say *no cuadra* without it
+  being true), and a shift cannot be closed. The phone saying it has network
+  is not enough: on wifi with no internet behind it nothing arrives from the
+  server, so after a few seconds (`GRACIA_SIN_SERVIDOR_MS` in
+  `js/tel-datos.js`) the indicator and the notice say *Sin conexión* just the
+  same.
+- **Time zone.** "Today", days and hours follow the phone's clock. If the
+  phone is in another time zone than the store (`js/zona-horaria.js`), every
+  screen with daily figures says so, because its days do not match the
+  store's.
+- **Failed reads.** If the server refuses or drops any of the reads the app
+  keeps open (sales, registers, shifts, requests, the catalog), the indicator
+  stops saying *En vivo* and says *Sin actualizar*, Hoy shows a notice to tap
+  to retry, and one toast stays until it is solved; the last figures stay on
+  screen.
+- **Another station.** If the price changes elsewhere while its sheet is open
+  on the phone, saving is refused and the sheet says what the price is now.
+- **Queued saves.** A save that could not be confirmed is watched until the
+  server answers: a shift close that is still on its way keeps a toast up
+  (*El cierre quedó en cola… No lo cierres otra vez*), a save the server ends
+  up rejecting is reported with a toast that does not go away by itself even
+  if its screen was closed, and signing out with unsent changes warns that
+  they will not be sent until the next sign-in on that phone.
 
 | file | what |
 |---|---|

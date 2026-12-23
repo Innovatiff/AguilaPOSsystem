@@ -243,6 +243,29 @@ function llamarTodas(funciones) {
 const enDosCuadros = (fn) => (sinMovimiento() ? fn() : requestAnimationFrame(() => requestAnimationFrame(fn)));
 
 /**
+ * Lo recién abierto no atiende toques durante medio segundo. Un doble toque (o un segundo toque de
+ * impaciencia) sobre el botón que abre una hoja caería en lo que queda justo debajo del dedo, que
+ * suele ser el botón de confirmar: «Cerrar este turno» y, encima, «Cerrar el turno». Es lo mismo
+ * que hacen los navegadores con sus ventanas de permisos.
+ */
+export const GUARDA_TOQUES_MS = 500;
+
+function guardarToques(elemento, clase) {
+  let recien = true;
+  elemento.classList.add(clase);
+  // La hoja de estilos ya los deja pasar de largo; aquí se descartan por si no hubiera llegado.
+  elemento.addEventListener('click', (evento) => {
+    if (!recien) return;
+    evento.preventDefault();
+    evento.stopPropagation();
+  }, true);
+  setTimeout(() => {
+    recien = false;
+    elemento.classList.remove(clase);
+  }, GUARDA_TOQUES_MS);
+}
+
+/**
  * Abre una pantalla completa que entra desde la derecha.
  * `construir(pantalla)` llena `pantalla.cuerpo` (o devuelve los nodos del cuerpo).
  * pantalla: { elemento, cuerpo, herramientas, fijarTitulo(titulo, sub), fijarAcciones(…nodos),
@@ -297,6 +320,7 @@ export function abrirPantalla({ titulo, subtitulo = '', construir, nombre = '' }
       },
     };
     botonAtras.addEventListener('click', () => pantalla.cerrar());
+    guardarToques(pie, 'pantalla__pie--recien');
     nav.pila.append(elemento);
     empujar(capa);
     const contenido = construir(pantalla);
@@ -310,8 +334,10 @@ export function abrirPantalla({ titulo, subtitulo = '', construir, nombre = '' }
 
 /**
  * Abre una hoja desde abajo. `construir(hoja)` devuelve el contenido.
- * hoja: { elemento, cuerpo, fijarPie(…nodos), cerrar(valor), alCerrar(fn) }.
+ * hoja: { elemento, cuerpo, abierta, fijarPie(…nodos), cerrar(valor), alCerrar(fn) }.
  * Resuelve con el valor de cerrar(valor) (undefined si se descartó).
+ * Una hoja se puede descartar en cualquier momento (también con «atrás» mientras se guarda algo):
+ * quien guarda dice el resultado con un aviso si `hoja.abierta` ya es false.
  */
 export function abrirHoja({ titulo, construir, nombre = '' }) {
   return new Promise((resolver) => {
@@ -331,6 +357,8 @@ export function abrirHoja({ titulo, construir, nombre = '' }) {
       const hoja = {
         elemento,
         cuerpo,
+        /** false en cuanto se cierra (con su botón, con el fondo o con «atrás»). */
+        abierta: true,
         fijarPie(...nodos) {
           const lista = nodos.flat().filter(Boolean);
           pie.replaceChildren(...lista);
@@ -349,6 +377,7 @@ export function abrirHoja({ titulo, construir, nombre = '' }) {
         tipo: 'hoja',
         elemento: envoltura,
         quitar() {
+          hoja.abierta = false;
           llamarTodas(alCerrar);
           quitarAnimado(envoltura, () => {
             fondo.classList.remove('hoja__fondo--abierto');
@@ -360,6 +389,7 @@ export function abrirHoja({ titulo, construir, nombre = '' }) {
       };
       fondo.addEventListener('click', () => hoja.cerrar());
       cerrar.addEventListener('click', () => hoja.cerrar());
+      guardarToques(envoltura, 'hoja__capa--recien');
       nav.pila.append(envoltura);
       empujar(capa);
       const contenido = construir(hoja);

@@ -23,8 +23,8 @@ import {
   crearVista, abrirPantalla, abrirHoja, registrarPantalla, abrir, seccion, datos as listaDatos, chip, boton, icono, segmentado, buscador, campo,
   entrada, selector, vacio, esqueleto, porTandas, unaVezPorCuadro,
 } from './tel-ui.js';
-import { datos, alCambiar, nombreDeCaja, tiendaDe } from './tel-datos.js';
-import { ESTADO_TX, filaDeTransaccion, chipsDeTransaccion, textoDeMarca } from './tel-piezas.js';
+import { datos, alCambiar, nombreDeCaja, tiendaDe, hoyDeCache, vigilarOrigen } from './tel-datos.js';
+import { ESTADO_TX, filaDeTransaccion, chipsDeTransaccion, textoDeMarca, avisosDeContexto, textoDeRango, diaDeRango } from './tel-piezas.js';
 
 const PERIODOS = ['hoy', 'ayer', 'semana'];
 const FILTROS_VACIOS = Object.freeze({ cajero: '', caja: '', estado: '', marca: '', pago: '' });
@@ -233,19 +233,25 @@ export function vistaVentas() {
     h('div', { class: 'herramientas__fila' }, periodos),
   );
 
+  const avisos = h('div', { dataset: { zona: 'avisos' } });
   const resumen = h('p', { class: 'resumen-lista', role: 'status' });
   const lista = h('div', { dataset: { zona: 'lista' } });
-  vista.cuerpo.append(resumen, lista);
+  vista.cuerpo.append(avisos, resumen, lista);
 
   // ----- datos
+  // De dónde sale la lista de un periodo que no es hoy: del servidor o de lo guardado en el teléfono.
+  const origen = vigilarOrigen(() => pintar());
+  const esSoloHoy = () => estado.desde === datos.dia && estado.hasta === datos.dia;
+
   function escuchar() {
     for (const fn of dejar.splice(0)) fn();
+    origen.soltar();
     estado.ventas = [];
     estado.cancelaciones = [];
     estado.listas = false;
     estado.error = null;
     periodos.fijar(estado.periodo);
-    const soloHoy = estado.desde === datos.dia && estado.hasta === datos.dia;
+    const soloHoy = esSoloHoy();
     if (soloHoy) {
       // Las ventas de hoy ya se escuchan para toda la app: no se piden dos veces.
       const tomar = () => {
@@ -256,7 +262,8 @@ export function vistaVentas() {
       dejar.push(alCambiar('ventas', tomar));
       tomar();
     } else {
-      dejar.push(observarVentasEntre(estado.desde, estado.hasta, (ventas) => {
+      dejar.push(observarVentasEntre(estado.desde, estado.hasta, (ventas, { desdeCache }) => {
+        origen.anotar(desdeCache);
         estado.ventas = ventas;
         estado.listas = true;
         pintar();
@@ -280,7 +287,9 @@ export function vistaVentas() {
     contadorFiltros.hidden = n === 0;
     contadorFiltros.textContent = String(n);
     btnFiltros.classList.toggle('btn-cuadro--marca', n > 0);
-    vista.fijarTitulo(t('Ventas'), estado.desde === estado.hasta ? nombreDeDia(estado.desde) : `${fechaCorta(estado.desde)} – ${fechaCorta(estado.hasta)}`);
+    vista.fijarTitulo(t('Ventas'), estado.desde === estado.hasta ? nombreDeDia(estado.desde) : textoDeRango(estado.desde, estado.hasta, datos.dia));
+    // Lo que hay que saber antes de fiarse de la lista: sin conexión (lo guardado en el teléfono) u otra zona horaria.
+    avisos.replaceChildren(...avisosDeContexto({ deCache: estado.listas && (esSoloHoy() ? hoyDeCache() : origen.firme) }));
 
     if (estado.error) {
       resumen.textContent = '';
@@ -376,7 +385,7 @@ export function vistaVentas() {
       estado.desde = rango.desde;
       estado.hasta = rango.hasta;
       estado.periodo = PERIODOS.find((clave) => periodoDe(clave, datos.dia).join() === [rango.desde, rango.hasta].join()) ?? 'fechas';
-      if (rango.recortado) avisar(t('Se muestran como máximo {n} días: desde el {desde}.', { n: MAXIMO_DIAS_VENTAS, desde: fechaCorta(rango.desde) }), 'info');
+      if (rango.recortado) avisar(t('Se muestran como máximo {n} días: desde el {desde}.', { n: MAXIMO_DIAS_VENTAS, desde: diaDeRango(rango.desde, rango.desde, rango.hasta, datos.dia) }), 'info');
       escuchar();
     });
   }
@@ -422,7 +431,7 @@ export function vistaVentas() {
     [estado.desde, estado.hasta] = periodoDe(estado.periodo, datos.dia);
     escuchar();
   });
-  alCambiar(['cajas', 'config'], pintar);
+  alCambiar(['cajas', 'config', 'red'], pintar);
   escuchar();
 
   return { elemento: vista.elemento, alRepetir: vista.arriba };

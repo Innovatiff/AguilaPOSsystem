@@ -212,7 +212,38 @@ export function ajustarRango(desde, hasta, maximo = MAXIMO_DIAS_VENTAS) {
   return { desde: a, hasta: b, recortado };
 }
 
+/** ¿Hay que escribir el año al nombrar el rango? Sí, si alguno de sus dos días no es del año en curso. */
+export const rangoConAnio = (desde, hasta, hoy = claveDia()) => desde.slice(0, 4) !== hoy.slice(0, 4) || hasta.slice(0, 4) !== hoy.slice(0, 4);
+
 // ------------------------------------------------------------- turnos
+
+/** Día local ("AAAA-MM-DD") de una marca de tiempo; '' si no la hay. */
+function diaDe(marca) {
+  const ms = milisDe(marca);
+  return ms === null ? '' : claveDia(new Date(ms));
+}
+
+/** ¿El turno se abrió un día anterior a `hoy`? */
+export function abrioOtroDia(tu, hoy = claveDia()) {
+  const dia = diaDe(tu.abiertoEn);
+  return dia !== '' && dia < hoy;
+}
+
+/** ¿El turno sigue abierto y se abrió un día anterior a `hoy`? (alguien se fue sin cerrarlo) */
+export const abiertoOtroDia = (tu, hoy = claveDia()) => tu.estado === 'abierto' && abrioOtroDia(tu, hoy);
+
+/**
+ * De los turnos leídos (varios días hacia atrás), los que cuentan para «hoy»:
+ * - `abiertosHoy`: los que se abrieron hoy, sigan abiertos o no (lo mismo que lista Turnos en computadora).
+ * - `cerradosHoy`: los que se cerraron hoy, aunque se abrieran antes (el de ayer que nadie cerró y se
+ *   cierra por la mañana): su faltante es noticia de hoy.
+ */
+export function turnosDelDia(lista, hoy = claveDia()) {
+  return {
+    abiertosHoy: lista.filter((tu) => diaDe(tu.abiertoEn) === hoy),
+    cerradosHoy: lista.filter((tu) => tu.estado === 'cerrado' && diaDe(tu.cerradoEn) === hoy),
+  };
+}
 
 /** Minutos en caja: los guardados al cerrar; en un turno abierto, hasta ahora. */
 export const minutosDeTurno = (tu, ahora = Date.now()) => (tu.estado === 'cerrado' && tu.resumen ? tu.resumen.minutos : minutosTurno(tu, ahora));
@@ -406,6 +437,17 @@ export function cuentasDelCatalogo(productos) {
 }
 
 // ------------------------------------------------------------- cambio rápido de precio
+
+const CAMPOS_DE_PRECIO = Object.freeze(['unidadVenta', 'precioCentavos', 'precioPorLbCentavos', 'precioPorKgCentavos']);
+
+/**
+ * ¿Tienen los dos el mismo precio (y la misma forma de venderse)? La hoja de
+ * precio lo pregunta al guardar: si otra estación cambió el producto mientras
+ * estaba abierta, lo que la hoja muestra ya es viejo y guardarlo lo devolvería.
+ */
+export function mismoPrecio(a, b) {
+  return CAMPOS_DE_PRECIO.every((campo) => (a?.[campo] ?? null) === (b?.[campo] ?? null));
+}
 
 /**
  * Los campos que guarda el cambio rápido de precio (los mismos que escribe el

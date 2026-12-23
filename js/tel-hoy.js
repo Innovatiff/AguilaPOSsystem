@@ -6,17 +6,18 @@
  */
 import { h } from './dom.js';
 import { t } from './idioma.js';
-import { dinero, fechaLarga, saludo } from './bo.js';
+import { dinero, fechaLarga, fechaCorta, saludo } from './bo.js';
 import { nombreMetodo } from './ticket.js';
 import { milisDe } from './turnos.js';
+import { mensajeError } from './auth.js';
 import {
-  resumirDia, promedioDelDia, horasDelDia, partesDePago, ultimasVentas, transacciones, ordenarTurnos,
+  resumirDia, promedioDelDia, horasDelDia, partesDePago, ultimasVentas, transacciones, ordenarTurnos, abiertoOtroDia, abrioOtroDia,
 } from './tel-calculos.js';
 import {
   crearVista, seccion, listaDeFilas, fila, chip, alerta, vacio, esqueleto, graficaTactil, partesConLeyenda, irAPestana, abrir, unaVezPorCuadro, horaDe,
 } from './tel-ui.js';
-import { datos, alCambiar, estadoDeRed, nombreDeCaja } from './tel-datos.js';
-import { COLOR_METODO, filaDeTransaccion, filaDeTurno, ticketsS, devolucionesS } from './tel-piezas.js';
+import { datos, alCambiar, hoyDeCache, reintentarDatos, nombreDeCaja } from './tel-datos.js';
+import { COLOR_METODO, filaDeTransaccion, filaDeTurno, ticketsS, devolucionesS, avisosDeContexto, pintarIndicadorVivo } from './tel-piezas.js';
 
 const hora24 = (hh) => `${String(hh).padStart(2, '0')}:00`;
 
@@ -49,12 +50,7 @@ export function vistaHoy() {
     seccion(t('Últimos tickets'), { nombre: 'ultimos', accion: t('Ver todos'), alAccion: () => irAPestana('ventas') }, ultimos),
   );
 
-  function pintarVivo() {
-    const estado = estadoDeRed();
-    vivo.className = `vivo${estado === 'vivo' ? '' : ' vivo--sin-red'}`;
-    vivo.textContent = estado === 'vivo' ? t('En vivo') : estado === 'sin-red' ? t('Sin conexión') : t('Conectando…');
-    vivo.title = estado === 'sin-red' ? t('Se muestra lo último que este teléfono recibió.') : '';
-  }
+  const pintarVivo = () => pintarIndicadorVivo(vivo);
 
   function pintarHeroe(r) {
     const promedio = promedioDelDia(r);
@@ -62,22 +58,35 @@ export function vistaHoy() {
       h('span', { class: 'heroe__dato-rotulo', text: rotulo }),
       h('span', { class: 'heroe__dato-valor', text: valor }),
       h('span', { class: 'heroe__dato-detalle', text: detalle }));
+    // Antes de que llegue la primera lista no hay cifra que enseñar: una raya, no «$0.00».
+    const listo = datos.ventasListas;
     heroe.replaceChildren(
       h('p', { class: 'heroe__rotulo', text: saludo(datos.personal?.nombre) }),
-      h('p', { class: 'heroe__valor', text: dinero(r.total), dataset: { cifra: 'total' } }),
+      h('p', { class: 'heroe__valor', text: listo ? dinero(r.total) : '—', dataset: { cifra: 'total' } }),
       h('p', { class: 'heroe__detalle', text: r.devuelto
         ? t('Todas las cajas, con impuesto · {devuelto} devuelto', { devuelto: dinero(r.devuelto) })
         : t('Todas las cajas, con impuesto') }),
       h('div', { class: 'heroe__fila' },
-        dato(t('Tickets'), r.tickets.toLocaleString('en-CA'), devolucionesS(r.devoluciones), 'tickets'),
+        dato(t('Tickets'), listo ? r.tickets.toLocaleString('en-CA') : '—', listo ? devolucionesS(r.devoluciones) : '', 'tickets'),
         dato(t('Promedio'), promedio === null ? '—' : dinero(promedio), t('por ticket'), 'promedio'),
-        dato(t('{impuesto} cobrado', { impuesto: datos.config.impuestoNombre }), dinero(r.impuesto),
-          t('Netas {monto}', { monto: dinero(r.netas) }), 'impuesto')),
+        dato(t('{impuesto} cobrado', { impuesto: datos.config.impuestoNombre }), listo ? dinero(r.impuesto) : '—',
+          listo ? t('Netas {monto}', { monto: dinero(r.netas) }) : '', 'impuesto')),
     );
   }
 
   function pintarAvisos() {
-    const lista = [];
+    // Primero, lo que hay que saber antes de fiarse de los números: sin conexión, otra zona horaria o un fallo de lectura.
+    const lista = [...avisosDeContexto({ deCache: hoyDeCache() || (datos.turnosDeHoyListos && datos.turnosDeHoyDeCache) })];
+    // Una lista en vivo que el servidor corta no vuelve sola: se dice, y se ofrece empezar de nuevo.
+    const fallos = Object.values(datos.errores).filter(Boolean);
+    if (fallos.length > 0) {
+      lista.push(alerta({
+        tono: 'alerta', icono: 'alerta', nombre: 'sin-actualizar',
+        texto: t('Algunos datos dejaron de actualizarse'),
+        detalle: t('{error} Lo que ves puede estar atrasado: toca aquí para reintentar.', { error: mensajeError(fallos[0]) }),
+        alTocar: () => reintentarDatos(),
+      }));
+    }
     const pendientes = datos.pendientes.length;
     if (pendientes > 0) {
       lista.push(alerta({
@@ -87,7 +96,7 @@ export function vistaHoy() {
         alTocar: () => abrir('solicitudes'),
       }));
     }
-    const conFaltante = datos.turnosDeHoy.filter((tu) => tu.estado === 'cerrado' && tu.diferenciaCentavos < 0);
+    const conFaltante = datos.turnosCerradosHoy.filter((tu) => tu.diferenciaCentavos < 0);
     if (conFaltante.length > 0) {
       const importe = dinero(-conFaltante.reduce((acc, tu) => acc + tu.diferenciaCentavos, 0));
       lista.push(alerta({
@@ -119,7 +128,10 @@ export function vistaHoy() {
         return fila({
           icono: 'caja', tono: 'ok', titulo: caja.nombre,
           sub: turno.cajeroNombre,
-          chips: [chip(t('Abierta desde las {hora}', { hora: horaDe(turno.abiertoEn) }), 'abierto')],
+          // Un turno que viene de otro día (nadie lo cerró) lo dice: «desde el lun, 21 dic».
+          chips: [abiertoOtroDia(turno, datos.dia)
+            ? chip(t('Abierta desde el {dia}', { dia: fechaCorta(turno.abiertoEn) }), 'aviso')
+            : chip(t('Abierta desde las {hora}', { hora: horaDe(turno.abiertoEn) }), 'abierto')],
           valor: dinero(r.porTurno.get(turno.id) ?? 0), nota: t('hoy'), flecha: false,
           alTocar: () => abrir('turno', { id: turno.id }),
           datos: { caja: caja.id, estado: 'abierta' },
@@ -130,13 +142,14 @@ export function vistaHoy() {
   }
 
   function pintarCerrados() {
-    const lista = ordenarTurnos(datos.turnosDeHoy.filter((tu) => tu.estado === 'cerrado'));
+    const lista = ordenarTurnos(datos.turnosCerradosHoy);
     if (lista.length === 0) {
       cerrados.replaceChildren();
       return;
     }
     cerrados.replaceChildren(seccion(t('Turnos cerrados hoy'), { nombre: 'cerrados', accion: t('Ver turnos'), alAccion: () => irAPestana('turnos') },
-      listaDeFilas(lista.map((tu) => filaDeTurno(tu)))));
+      // El que venía de otro día (se quedó abierto y se cerró hoy) lleva su día por delante.
+      listaDeFilas(lista.map((tu) => filaDeTurno(tu, { conDia: abrioOtroDia(tu, datos.dia) })))));
   }
 
   function pintarHoras(r) {
@@ -196,7 +209,7 @@ export function vistaHoy() {
     pintarUltimos();
   });
 
-  alCambiar(['ventas', 'cajas', 'config', 'turnos', 'turnosDeHoy', 'solicitudes', 'dia', 'red'], pintar);
+  alCambiar(['ventas', 'cajas', 'config', 'turnos', 'turnosDeHoy', 'solicitudes', 'dia', 'red', 'error'], pintar);
   pintar();
 
   return { elemento: vista.elemento, alRepetir: vista.arriba };

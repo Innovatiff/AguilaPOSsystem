@@ -219,20 +219,22 @@ function mostrarApp(personal) {
     botones.get('mas').setAttribute('aria-label', n > 0 ? t('Más ({n} solicitudes pendientes)', { n }) : t('Más'));
   });
 
-  // Un fallo de lectura se dice una vez por tema; sin sesión (se cerró en otra pestaña), de vuelta a entrar.
-  const avisados = new Set();
+  // Un fallo de lectura se dice con un aviso que se queda (lo que se ve puede haber dejado de
+  // actualizarse) y se quita solo cuando todo vuelve a leerse. Sin sesión (se cerró en otra
+  // pestaña), de vuelta a entrar.
+  let avisoDeFallo = null;
   alCambiar('error', async () => {
-    const fallos = Object.entries(datos.errores).filter(([, error]) => error);
-    if (fallos.some(([, error]) => error?.code === 'permission-denied') && !(await usuarioActual())) {
+    const fallos = Object.values(datos.errores).filter(Boolean);
+    if (fallos.some((error) => error?.code === 'permission-denied') && !(await usuarioActual())) {
       window.location.reload();
       return;
     }
-    for (const [tema, error] of fallos) {
-      if (avisados.has(tema)) continue;
-      avisados.add(tema);
-      avisar(t('No se pudieron cargar algunos datos: {detalle}', { detalle: mensajeError(error) }), 'error', 8000);
+    if (fallos.length === 0) {
+      avisoDeFallo?.remove();
+      avisoDeFallo = null;
+    } else if (!avisoDeFallo?.isConnected) {
+      avisoDeFallo = avisar(t('Algunos datos dejaron de actualizarse: {detalle} Ve a «Hoy» y toca el aviso para reintentar.', { detalle: mensajeError(fallos[0]) }), 'error', 0);
     }
-    for (const tema of [...avisados]) if (!datos.errores[tema]) avisados.delete(tema);
   });
 }
 

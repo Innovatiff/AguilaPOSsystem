@@ -12,10 +12,11 @@ import {
   HORA_APERTURA, HORA_CIERRE, MAXIMO_DIAS_VENTAS,
   resumirDia, promedioDelDia, horasDelDia, partesDePago, ultimasVentas,
   marcasDeVenta, transacciones, textoDeBusqueda, cumpleTransaccion, resumenTransacciones, agruparPorDia,
-  periodoDe, nombreDePeriodo, ajustarRango,
+  periodoDe, nombreDePeriodo, ajustarRango, rangoConAnio,
   minutosDeTurno, cuadreDeTurno, cumpleTurno, ordenarTurnos, resumenDeTurnos, vendidoPorTurno, pasosDeEfectivo,
+  abrioOtroDia, abiertoOtroDia, turnosDelDia,
   promedioDe, calcularReporte, productosMasVendidos, departamentosDe,
-  ordenarPendientes, ordenarCatalogo, buscarEnCatalogo, cuentasDelCatalogo, cambiosDePrecio,
+  ordenarPendientes, ordenarCatalogo, buscarEnCatalogo, cuentasDelCatalogo, cambiosDePrecio, mismoPrecio,
 } from '../../js/tel-calculos.js';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', nombre: 'Clasico', marca: 'Tajin', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', claseFiscal: 'gravado' };
@@ -216,6 +217,57 @@ describe('teléfono · periodos', () => {
     assert.deepEqual(ajustarRango('2026-11-23', '2026-12-23'), { desde: '2026-11-23', hasta: '2026-12-23', recortado: false });
     assert.deepEqual(ajustarRango('2026-01-01', '2026-12-31', 366), { desde: '2026-01-01', hasta: '2026-12-31', recortado: false });
     assert.deepEqual(ajustarRango('2026-12-01', '2026-12-10', 7), { desde: '2026-12-04', hasta: '2026-12-10', recortado: true });
+  });
+
+  it('un rango lleva el año cuando no cae entero en el año en curso', () => {
+    assert.equal(rangoConAnio('2026-12-01', '2026-12-23', '2026-12-23'), false);
+    assert.equal(rangoConAnio('2025-12-24', '2026-12-23', '2026-12-23'), true, 'empieza el año pasado: «24 dic – 23 dic» sin año no se entiende');
+    assert.equal(rangoConAnio('2025-11-01', '2025-11-30', '2026-12-23'), true, 'entero en otro año');
+    assert.equal(rangoConAnio('2026-12-28', '2027-01-03', '2027-01-03'), true);
+    assert.equal(rangoConAnio('2027-01-01', '2027-01-03', '2027-01-03'), false);
+  });
+});
+
+describe('teléfono · turnos que cruzan de día', () => {
+  const HOY = '2026-12-23';
+  const abiertoHoy = { id: 'a', estado: 'abierto', abiertoEn: new Date(2026, 11, 23, 8, 0) };
+  const abiertoAyer = { id: 'b', estado: 'abierto', abiertoEn: new Date(2026, 11, 22, 8, 0) };
+  const cerradoHoy = { id: 'c', estado: 'cerrado', abiertoEn: new Date(2026, 11, 23, 7, 0), cerradoEn: new Date(2026, 11, 23, 12, 10), diferenciaCentavos: 0 };
+  const deAyerCerradoHoy = { id: 'd', estado: 'cerrado', abiertoEn: new Date(2026, 11, 22, 8, 0), cerradoEn: new Date(2026, 11, 23, 7, 50), diferenciaCentavos: -2000 };
+  const deAyer = { id: 'e', estado: 'cerrado', abiertoEn: new Date(2026, 11, 22, 8, 0), cerradoEn: new Date(2026, 11, 22, 17, 0), diferenciaCentavos: -500 };
+  const reciente = { id: 'f', estado: 'abierto', abiertoEn: null }; // recién abierto: el servidor aún no le puso la hora
+  const todos = [abiertoHoy, abiertoAyer, cerradoHoy, deAyerCerradoHoy, deAyer, reciente];
+
+  it('distingue el turno que sigue abierto desde otro día (alguien se fue sin cerrarlo)', () => {
+    assert.equal(abiertoOtroDia(abiertoAyer, HOY), true);
+    assert.equal(abiertoOtroDia(abiertoHoy, HOY), false);
+    assert.equal(abiertoOtroDia(deAyer, HOY), false, 'ya está cerrado');
+    assert.equal(abiertoOtroDia(reciente, HOY), false, 'sin hora todavía no se sabe: no se marca');
+    assert.equal(abrioOtroDia(deAyerCerradoHoy, HOY), true);
+    assert.equal(abrioOtroDia(cerradoHoy, HOY), false);
+    assert.equal(abrioOtroDia(reciente, HOY), false);
+  });
+
+  it('los turnos de hoy: los que se abrieron hoy y, aparte, los que se cerraron hoy aunque vinieran de antes', () => {
+    const { abiertosHoy, cerradosHoy } = turnosDelDia(todos, HOY);
+    assert.deepEqual(abiertosHoy.map((tu) => tu.id), ['a', 'c'], 'lo mismo que lista Turnos en computadora para hoy');
+    assert.deepEqual(cerradosHoy.map((tu) => tu.id), ['c', 'd'], 'el de ayer que se cerró esta mañana es noticia de hoy');
+    assert.equal(cerradosHoy.filter((tu) => tu.diferenciaCentavos < 0).reduce((acc, tu) => acc + tu.diferenciaCentavos, 0), -2000, 'su faltante sale en el aviso de hoy; el de ayer, no');
+  });
+
+  it('no cuenta para otro día lo que es de hoy', () => {
+    const { abiertosHoy, cerradosHoy } = turnosDelDia(todos, '2026-12-22');
+    assert.deepEqual(abiertosHoy.map((tu) => tu.id), ['b', 'd', 'e']);
+    assert.deepEqual(cerradosHoy.map((tu) => tu.id), ['e']);
+    assert.deepEqual(turnosDelDia([], HOY), { abiertosHoy: [], cerradosHoy: [] });
+  });
+
+  it('entiende las marcas de tiempo como las entrega Firestore', () => {
+    const marca = (fecha) => ({ toMillis: () => fecha.getTime() });
+    const turno = { id: 'g', estado: 'cerrado', abiertoEn: marca(new Date(2026, 11, 22, 23, 30)), cerradoEn: marca(new Date(2026, 11, 23, 0, 20)) };
+    assert.equal(abrioOtroDia(turno, HOY), true);
+    assert.deepEqual(turnosDelDia([turno], HOY).cerradosHoy.map((tu) => tu.id), ['g']);
+    assert.deepEqual(turnosDelDia([turno], HOY).abiertosHoy, []);
   });
 });
 
@@ -505,6 +557,23 @@ describe('teléfono · cambio rápido de precio', () => {
 
   it('un producto de los de antes, con precio por kilo, pasa a libras', () => {
     assert.deepEqual(cambiosDePrecio(deKilo, { porLibraCentavos: 549 }), { cambios: { precioPorLbCentavos: 549, precioPorKgCentavos: null } });
+  });
+
+  it('nota que el precio cambió en otra estación mientras la hoja estaba abierta', () => {
+    // La hoja enseña el precio que había al abrirla; al guardar se compara con el de ahora.
+    assert.equal(mismoPrecio(pieza, { ...pieza }), true);
+    assert.equal(mismoPrecio(pieza, { ...pieza, nombre: 'Otro nombre', actualizadoEn: {} }), true, 'solo importa el precio y cómo se vende');
+    assert.equal(mismoPrecio(pieza, { ...pieza, precioCentavos: 549 }), false);
+    assert.equal(mismoPrecio(peso, { ...peso, precioPorLbCentavos: 599 }), false);
+    assert.equal(mismoPrecio(peso, { ...peso, precioCentavos: 129 }), false, 'el precio de referencia de la etiqueta también cuenta');
+    assert.equal(mismoPrecio(deKilo, { ...deKilo, precioPorLbCentavos: 549, precioPorKgCentavos: null }), false, 'pasó de kilos a libras');
+    assert.equal(mismoPrecio(pieza, { ...pieza, unidadVenta: 'peso', precioPorLbCentavos: 299 }), false);
+    assert.equal(mismoPrecio({ unidadVenta: 'pieza', precioCentavos: 499 }, { unidadVenta: 'pieza', precioCentavos: 499, precioPorLbCentavos: null, precioPorKgCentavos: null }), true, 'un campo que falta vale lo mismo que null');
+    // El caso que se evita: se abrió con 4.99, otra estación puso 5.49 y aquí se pulsa «Guardar» sin tocar nada.
+    const alAbrir = pieza;
+    const ahora = { ...pieza, precioCentavos: 549 };
+    assert.deepEqual(cambiosDePrecio(ahora, { precioCentavos: alAbrir.precioCentavos }), { cambios: { precioCentavos: 499 } }, 'sin la comparación, esto devolvería el precio viejo');
+    assert.equal(mismoPrecio(alAbrir, ahora), false, 'y por eso no se guarda');
   });
 
   it('nunca entrega un importe que no sea un entero en centavos', () => {

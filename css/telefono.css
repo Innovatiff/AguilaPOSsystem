@@ -2165,6 +2165,25 @@ li + li > .historia__item {
   pointer-events: none;
 }
 
+/*
+ * Recién abierta, medio segundo sin atender toques (js/tel-ui.js, guardarToques): la capa se
+ * queda con el toque y ni la hoja ni su fondo lo reciben. Así un doble toque sobre el botón que
+ * la abrió no cae en el botón de confirmar que aparece justo debajo del dedo.
+ */
+.hoja__capa--recien {
+  pointer-events: auto;
+}
+
+.hoja__capa--recien > .hoja,
+.hoja__capa--recien > .hoja__fondo {
+  pointer-events: none;
+}
+
+/* Lo mismo para los botones del pie de una pantalla recién abierta. */
+.pantalla__pie--recien {
+  pointer-events: none;
+}
+
 .hoja__texto {
   margin: 4px 0 6px;
   color: var(--t-tinta-2);

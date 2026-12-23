@@ -13,7 +13,8 @@ import { infoEvento, horaConSegundos, cumpleFiltros, textoEvento, GRUPOS_EVENTO 
 import { mensajeError } from './auth.js';
 import { avisar } from './avisos.js';
 import { abrirPantalla, registrarPantalla, abrir, chip, boton, segmentado, pildora, vacio, esqueleto, porTandas, unaVezPorCuadro } from './tel-ui.js';
-import { datos, alCambiar, estadoDeRed } from './tel-datos.js';
+import { datos, alCambiar } from './tel-datos.js';
+import { pintarIndicadorVivo } from './tel-piezas.js';
 
 const ULTIMOS = 60;
 const movimientosDelDia = (n) => (n === 1 ? t('1 movimiento del día') : t('{n} movimientos del día', { n }));
@@ -81,10 +82,8 @@ function pantallaMovimientos() {
 
       const pintar = unaVezPorCuadro(() => {
         if (!pantalla.abierta) return;
-        const red = estadoDeRed();
+        pintarIndicadorVivo(vivo);
         vivo.hidden = !esHoy();
-        vivo.className = `vivo${red === 'vivo' ? '' : ' vivo--sin-red'}`;
-        vivo.textContent = red === 'vivo' ? t('En vivo') : red === 'sin-red' ? t('Sin conexión') : t('Conectando…');
         grupos.replaceChildren(
           pildora(t('Todos'), { pulsada: estado.grupo === '', datos: { grupo: '' }, alTocar: () => elegirGrupo('') }),
           ...GRUPOS_EVENTO.map(([valor, texto]) => pildora(texto, { pulsada: estado.grupo === valor, datos: { grupo: valor }, alTocar: () => elegirGrupo(valor) })));
@@ -153,7 +152,7 @@ function pantallaMovimientos() {
         pintar();
       }
 
-      const dejarDeOir = alCambiar(['red', 'dia'], (tema) => {
+      const dejarDeOir = alCambiar(['red', 'error', 'dia'], (tema) => {
         // A medianoche, «hoy» cambia de día.
         if (tema === 'dia') {
           estado.dia = datos.dia;

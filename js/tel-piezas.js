@@ -7,8 +7,11 @@ import { h } from './dom.js';
 import { t, tc } from './idioma.js';
 import { dinero, formatearDuracion, fechaCorta } from './bo.js';
 import { nombreMetodo } from './ticket.js';
-import { minutosDeTurno, cuadreDeTurno } from './tel-calculos.js';
+import { zonaDistinta } from './zona-horaria.js';
+import { avisar } from './avisos.js';
+import { minutosDeTurno, cuadreDeTurno, abiertoOtroDia, rangoConAnio } from './tel-calculos.js';
 import { chip, fila, abrir, horaDe } from './tel-ui.js';
+import { estadoDeRed } from './tel-datos.js';
 
 /** Colores de las formas de pago (los del tablero de computadora, validados para daltonismo). */
 export const COLOR_METODO = Object.freeze({ efectivo: '#2a78d6', debito: '#eb6834', credito: '#1baf7a', otro: '#eda100' });
@@ -95,12 +98,15 @@ export function chipsDeTurno(tu, { conImporte = true } = {}) {
 }
 
 /**
- * Fila de un turno. `vendido`: lo vendido hasta ahora (turnos abiertos, que
- * todavía no tienen resumen). `conDia`: antepone el día a las horas.
+ * Fila de un turno. `vendido`: lo vendido hoy por un turno abierto (que todavía
+ * no tiene resumen); sale de las ventas de hoy, así que en un turno que se abrió
+ * otro día y sigue abierto es solo lo de hoy, y así se rotula.
+ * `conDia`: antepone el día a las horas (siempre va si el turno no se abrió hoy).
  */
 export function filaDeTurno(tu, { vendido = null, conDia = false } = {}) {
   const abierto = tu.estado === 'abierto';
   const cuadre = cuadreDeTurno(tu);
+  const deOtroDia = abiertoOtroDia(tu);
   const total = abierto ? vendido : (tu.resumen?.totalCentavos ?? null);
   const horas = abierto
     ? t('Desde las {hora}', { hora: horaDe(tu.abiertoEn) })
@@ -109,13 +115,74 @@ export function filaDeTurno(tu, { vendido = null, conDia = false } = {}) {
     icono: cuadre === 'faltante' ? 'alerta' : cuadre === 'cuadra' ? 'ok' : 'turnos',
     tono: TONO_CUADRE[cuadre],
     titulo: `${tu.cajeroNombre} · ${tu.cajaNombre}`,
-    sub: `${conDia ? `${fechaCorta(tu.abiertoEn)} · ` : ''}${horas} · ${formatearDuracion(minutosDeTurno(tu))}`,
+    sub: `${conDia || deOtroDia ? `${fechaCorta(tu.abiertoEn)} · ` : ''}${horas} · ${formatearDuracion(minutosDeTurno(tu))}`,
     libre: true,
     flecha: false,
     chips: chipsDeTurno(tu),
     valor: total === null ? null : dinero(total),
-    nota: total === null ? null : (abierto ? tc('turno', 'hasta ahora') : (tu.resumen ? ticketsS(tu.resumen.ventas + tu.resumen.devoluciones) : null)),
+    nota: total === null ? null : (abierto ? (deOtroDia ? t('hoy') : tc('turno', 'hasta ahora')) : (tu.resumen ? ticketsS(tu.resumen.ventas + tu.resumen.devoluciones) : null)),
     alTocar: () => abrir('turno', { id: tu.id }),
     datos: { turno: tu.id, cuadre },
+  });
+}
+
+// ------------------------------------------------------------- avisos de contexto
+
+/** Pinta el indicador de la cabecera («En vivo», «Sin conexión»…) según cómo va la conexión con el servidor. */
+export function pintarIndicadorVivo(vivo) {
+  const estado = estadoDeRed();
+  vivo.className = `vivo${estado === 'vivo' ? '' : ' vivo--sin-red'}`;
+  vivo.dataset.estado = estado;
+  vivo.textContent = { vivo: t('En vivo'), 'sin-red': t('Sin conexión'), error: t('Sin actualizar') }[estado] ?? t('Conectando…');
+}
+
+/**
+ * Lo que hay que saber antes de fiarse de los números de una pantalla:
+ * - `deCache`: lo que se ve salió de lo guardado en el teléfono (sin conexión) y puede no estar completo.
+ * - el teléfono está en otra zona horaria que la tienda: «hoy» y las horas son las del teléfono.
+ * Devuelve los párrafos que tocan (ninguno si todo está en orden).
+ */
+export function avisosDeContexto({ deCache = false } = {}) {
+  const notas = [];
+  if (deCache) {
+    notas.push(h('p', { class: 'nota nota--aviso', role: 'status', dataset: { zona: 'sin-conexion' },
+      text: t('Sin conexión: se muestra lo guardado en este teléfono. Puede faltar lo más reciente; se pone al día solo cuando vuelva el internet.') }));
+  }
+  const zona = zonaDistinta();
+  if (zona) {
+    notas.push(h('p', { class: 'nota nota--aviso', role: 'status', dataset: { zona: 'zona-horaria' },
+      text: t('Este teléfono está en otra zona horaria ({zona}). «Hoy», los días y las horas que ves siguen la hora del teléfono, no la de la tienda (Ontario): los totales por día pueden no coincidir con los de la computadora de la tienda.', { zona: zona.zona ?? t('desconocida') }) }));
+  }
+  return notas;
+}
+
+/** El día de un rango, con su año si el rango no cae entero en el año en curso. */
+export const diaDeRango = (dia, desde, hasta, hoy) => `${fechaCorta(dia)}${rangoConAnio(desde, hasta, hoy) ? ` ${dia.slice(0, 4)}` : ''}`;
+
+/** «1 dic – 23 dic» (con los años si hace falta: ver diaDeRango). */
+export const textoDeRango = (desde, hasta, hoy) => `${diaDeRango(desde, desde, hasta, hoy)} – ${diaDeRango(hasta, desde, hasta, hoy)}`;
+
+// ------------------------------------------------------------- guardados que quedaron en cola
+
+let sinEnviar = 0;
+
+/** ¿Hay guardados hechos sin señal que el servidor todavía no ha confirmado? (se avisa al cerrar la sesión) */
+export const haySinEnviar = () => sinEnviar > 0;
+
+/**
+ * Un guardado que quedó en cola (sin señal) sigue su camino solo. Aquí se lleva
+ * la cuenta de los que faltan y, si el servidor acaba rechazando alguno, se dice
+ * con un aviso que no se quita solo: nadie estará mirando esa pantalla ya.
+ * `textoRechazo(error)` da el texto de ese aviso; `alResolver(error|null)` es opcional.
+ */
+export function vigilarEnvio(promesa, textoRechazo, alResolver = null) {
+  sinEnviar += 1;
+  promesa.then(() => {
+    sinEnviar -= 1;
+    alResolver?.(null);
+  }, (error) => {
+    sinEnviar -= 1;
+    avisar(textoRechazo(error), 'error', 0);
+    alResolver?.(error);
   });
 }

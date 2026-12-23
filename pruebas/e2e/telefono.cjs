@@ -11,12 +11,19 @@
  *   reactivar, y la cámara: un código del catálogo y uno nuevo que se da de alta;
  * - Más: aprobar y rechazar solicitudes, movimientos en vivo, reportes,
  *   idioma y cerrar sesión;
- * - y sin internet (red cortada de verdad): abre con lo guardado en el teléfono.
+ * - lo que no debe pasar con el dedo: dos toques seguidos no cierran un turno, y
+ *   cerrarlo sin contar el efectivo se pregunta aparte;
+ * - lo que la app tiene que decir en vez de callar: otra estación cambió el
+ *   precio, el teléfono está en otra zona horaria, una lectura falló (y se
+ *   reintenta), un guardado quedó en cola o el servidor lo rechazó después;
+ * - y sin internet (red cortada de verdad): abre con lo guardado en el teléfono,
+ *   lo avisa, no verifica ni cierra turnos con datos viejos, y lo hecho sin
+ *   señal se envía solo al volver.
  * Nada de esto toca las páginas de computadora ni la caja.
  */
 const path = require('node:path');
 const c = require('./comun.cjs');
-const { sembrarDia } = require('./semilla-dia.cjs');
+const { sembrarDia, sembrarTurno, en } = require('./semilla-dia.cjs');
 const { generarVideoUPC, argumentosCamaraFalsa } = require('./camara-falsa.cjs');
 const { crearRed } = require('./red-cortable.cjs');
 
@@ -24,6 +31,13 @@ const URL_APP = `${c.BASE}/telefono/`;
 /** Código válido que no está en el catálogo sembrado: un EAN-8 (8 dígitos). */
 const UPC_NUEVO = '96385074';
 const TELEFONO = { movil: true, permissions: ['camera'] };
+/** Una zona que nunca coincide con la de las pruebas (va media hora corrida): un teléfono de viaje. */
+const ZONA_LEJANA = 'Asia/Kolkata';
+const FICHA_ADMIN = `staff/${encodeURIComponent(c.ADMIN.correo)}`;
+/** Los avisos que la app pone cuando sus números no son de fiar: sin conexión, otra zona horaria, datos atrasados. */
+const AVISOS_DE_CONTEXTO = '[data-zona="sin-conexion"], [data-zona="zona-horaria"], [data-alerta="sin-actualizar"]';
+/** Un aviso normal se quita solo a los 4 s: lo que siga ahí después de esto es de los que no se quitan. */
+const MAS_QUE_UN_AVISO_NORMAL_MS = 4500;
 
 /** Abre la app y, si pide entrar, entra como administrador. */
 async function entrar(page, url = URL_APP) {
@@ -102,6 +116,62 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   return page.waitForFunction(([s, e]) => document.querySelector(s)?.textContent.replace(/\s+/g, ' ').trim() === e, [selector, esperado], { timeout })
     .then(() => true, () => false);
 }
+/**
+ * Marca lo que hay pintado en `selector`. Sirve para esperar a que una pantalla se pinte DE NUEVO
+ * cuando lo nuevo puede decir lo mismo que lo viejo: se espera a `selector:not([data-viejo])`.
+ */
+const marcarViejo = (page, selector) => page.$$eval(selector, (nodos) => nodos.forEach((n) => { n.dataset.viejo = '1'; }));
+/** Espera a que aparezca `selector`; devuelve si llegó. */
+const esperarQueSalga = (page, selector, timeout = 20000) => page.waitForSelector(selector, { timeout }).then(() => true, () => false);
+/** Espera a que `selector` ya no esté; devuelve si se fue. */
+const esperarQueSeVaya = (page, selector, timeout = 20000) => page.waitForSelector(selector, { state: 'detached', timeout }).then(() => true, () => false);
+
+/**
+ * La caja de `selector` cuando ya no se mueve (la pantalla terminó de entrar) y lo recién abierto
+ * ya atiende toques (medio segundo después de abrirse): el sitio donde pondría el dedo una persona.
+ */
+async function cajaQuieta(page, selector) {
+  await page.waitForFunction(() => !document.querySelector('.pantalla__pie--recien, .hoja__capa--recien'), null, { timeout: 10000 });
+  let antes = null;
+  for (let i = 0; i < 50; i += 1) {
+    const caja = await page.locator(selector).boundingBox();
+    if (antes && caja && ['x', 'y', 'width', 'height'].every((lado) => caja[lado] === antes[lado])) return caja;
+    antes = caja;
+    await page.waitForTimeout(100);
+  }
+  return antes;
+}
+
+/** Cambia un solo campo de un documento saltándose la app (como lo haría otra estación o la consola). */
+const parche = (ruta, campo, valor) => c.rest('PATCH', `${ruta}?updateMask.fieldPaths=${campo}`, c.campos({ [campo]: valor }));
+/** Lee un documento cada medio segundo hasta que cumple `listo` (o se acaba el plazo); devuelve lo último leído. */
+async function esperarDoc(ruta, listo, plazoMs = 60000) {
+  const hasta = Date.now() + plazoMs;
+  let doc = await c.leerDoc(ruta);
+  while (!listo(doc) && Date.now() < hasta) {
+    await new Promise((resolver) => { setTimeout(resolver, 500); });
+    doc = await c.leerDoc(ruta);
+  }
+  return doc;
+}
+
+/**
+ * Red a medias: el servidor sigue contestando las lecturas, pero los guardados
+ * no salen (se retienen las peticiones de escritura de Firestore). `soltar()`
+ * las deja fallar y quita el freno: el SDK las reintenta solo, como al volver la señal.
+ */
+const ESCRITURAS = /google\.firestore\.v1\.Firestore\/Write\//;
+async function retenerEscrituras(page) {
+  const retenidas = [];
+  const manejador = (ruta) => { retenidas.push(ruta); };
+  await page.route(ESCRITURAS, manejador);
+  return {
+    async soltar() {
+      await page.unroute(ESCRITURAS, manejador);
+      for (const ruta of retenidas) await ruta.abort('failed').catch(() => {});
+    },
+  };
+}
 
 (async () => {
   const v = c.verificador('telefono');
@@ -170,6 +240,9 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   const leyenda = Object.fromEntries(await page.$$eval('[data-vista="hoy"] [data-zona="pagos"] .leyenda li', (lis) => lis.map((li) => [li.dataset.parte, li.querySelector('.leyenda__cifra').textContent.trim()])));
   v.ok('Hoy: las formas de pago con lo que entró por cada una', ['efectivo', 'debito', 'credito'].every((m) => leyenda[m] === dinero(d.hoy.porMetodo[m])), JSON.stringify(leyenda));
   v.ok('Hoy: la gráfica por hora tiene su tabla para lectores de pantalla y cabe en el teléfono', await cuantos(page, '[data-vista="hoy"] [data-seccion="horas"] svg') === 1 && await sinDesborde(page));
+  const enVivo = await esperarTexto(page, '[data-vista="hoy"] .vivo', 'En vivo');
+  v.ok('con conexión y en la zona de la tienda, Hoy dice «En vivo» y no pone avisos de sin conexión, de zona horaria ni de datos atrasados', enVivo && await cuantos(page, AVISOS_DE_CONTEXTO) === 0,
+    `${await textoDe(page, '[data-vista="hoy"] .vivo')} · ${(await textosDe(page, AVISOS_DE_CONTEXTO)).join(' | ') || 'sin avisos'}`);
   await page.screenshot({ path: `${c.SALIDA}/telefono-hoy.png` });
   await page.click('[data-vista="hoy"] [data-alerta="faltantes"]');
   await page.waitForSelector('[data-pantalla="turno"] [data-seccion="efectivo"]', { timeout: 20000 });
@@ -302,8 +375,39 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   await page.waitForSelector('[data-pantalla="turno"] [data-seccion="efectivo"]', { timeout: 20000 });
   v.ok('el turno abierto dice lo que debería haber en el cajón en este momento', (await textoDe(page, '[data-pantalla="turno"] [data-paso="esperado"] dd')) === dinero(esperadoMaria)
     && await cuantos(page, '[data-pantalla="turno"] [data-resultado]') === 0, `${await textoDe(page, '[data-pantalla="turno"] [data-paso="esperado"] dd')} (esperado ${dinero(esperadoMaria)})`);
-  await page.click('[data-pantalla="turno"] .pantalla__pie .btn--peligro');
+  v.ok('sus tickets se cuentan sin el cancelado, que va aparte en el título', (await textoDe(page, '[data-pantalla="turno"] [data-seccion="tickets"] .sec__titulo')) === `Tickets (${ventasMaria.length})`
+    && (await textoDe(page, '[data-pantalla="turno"] [data-seccion="tickets"] .sec__nota')) === 'y 1 cancelado'
+    && await cuantos(page, '[data-pantalla="turno"] [data-seccion="tickets"] [data-tx]') === ventasMaria.length + 1,
+  `${await textoDe(page, '[data-pantalla="turno"] [data-seccion="tickets"] .sec__cab')} · ${await cuantos(page, '[data-pantalla="turno"] [data-seccion="tickets"] [data-tx]')} filas`);
+  // Dos toques seguidos en «Cerrar este turno»: el segundo cae justo donde la hoja pone su propio botón de cerrar.
+  const botonCerrar = await cajaQuieta(page, '[data-pantalla="turno"] .pantalla__pie .btn--peligro');
+  const dedo = { x: botonCerrar.x + botonCerrar.width / 2, y: botonCerrar.y + botonCerrar.height / 2 };
+  const primerToque = Date.now();
+  await page.touchscreen.tap(dedo.x, dedo.y);
+  await page.waitForTimeout(250);
+  const abiertaConElPrimero = await cuantos(page, '[data-hoja="cerrar-turno"]') === 1;
+  await page.touchscreen.tap(dedo.x, dedo.y);
+  const entreToques = Date.now() - primerToque;
   await page.waitForSelector('[data-hoja="cerrar-turno"]');
+  await page.waitForTimeout(1500);
+  v.ok('dos toques seguidos en «Cerrar este turno»: el primero abre la hoja y el turno sigue abierto', abiertaConElPrimero && (await c.leerDoc('turnos/turno-hoy-maria')).estado === 'abierto'
+    && await cuantos(page, '[data-hoja="cerrar-turno"]') === 1, `${entreToques} ms entre los dos toques`);
+  // (Si la máquina va tan lenta que pasó más de medio segundo entre los dos, el segundo ya cuenta y la hoja pregunta: tampoco cierra.)
+  v.ok('el segundo toque no cuenta: una hoja recién abierta no reacciona durante medio segundo', entreToques >= 450 || await cuantos(page, '[data-hoja="cerrar-turno"] [data-accion="sin-contar"]') === 0,
+    `${entreToques} ms · ${(await textosDe(page, '[data-hoja="cerrar-turno"] .hoja__pie .btn')).join('|')}`);
+  // Sin escribir el efectivo contado, cerrar se pregunta aparte.
+  if (await cuantos(page, '[data-hoja="cerrar-turno"] [data-accion="sin-contar"]') === 0) await page.click('[data-hoja="cerrar-turno"] .hoja__pie .btn--peligro');
+  await page.waitForSelector('[data-hoja="cerrar-turno"] [data-accion="sin-contar"]');
+  v.ok('sin el efectivo contado no cierra: avisa de que quedaría «sin conteo» y pregunta', (await textosDe(page, '[data-hoja="cerrar-turno"] .hoja__pie .btn')).join('|') === 'Cerrar sin contar|Contar primero'
+    && /^No escribiste el efectivo contado/.test(await textoDe(page, '[data-hoja="cerrar-turno"] .mensaje')) && (await c.leerDoc('turnos/turno-hoy-maria')).estado === 'abierto',
+  `${(await textosDe(page, '[data-hoja="cerrar-turno"] .hoja__pie .btn')).join('|')} · ${await textoDe(page, '[data-hoja="cerrar-turno"] .mensaje')}`);
+  await page.screenshot({ path: `${c.SALIDA}/telefono-cerrar-sin-contar.png` });
+  // El dedo sigue en el mismo sitio: ahí queda «Contar primero», no «Cerrar sin contar».
+  await page.touchscreen.tap(dedo.x, dedo.y);
+  await esperarQueSeVaya(page, '[data-hoja="cerrar-turno"] [data-accion="sin-contar"]', 5000);
+  v.ok('un toque más en el mismo sitio cae en «Contar primero»: vuelve al conteo y el turno sigue abierto', (await textosDe(page, '[data-hoja="cerrar-turno"] .hoja__pie .btn')).join('|') === 'Cancelar|Cerrar el turno'
+    && await page.$eval('[data-hoja="cerrar-turno"] [data-campo="contado"]', (campo) => document.activeElement === campo) && (await c.leerDoc('turnos/turno-hoy-maria')).estado === 'abierto',
+  (await textosDe(page, '[data-hoja="cerrar-turno"] .hoja__pie .btn')).join('|'));
   await page.fill('[data-hoja="cerrar-turno"] [data-campo="contado"]', 'abc');
   await page.click('[data-hoja="cerrar-turno"] .hoja__pie .btn--peligro');
   await page.waitForSelector('[data-hoja="cerrar-turno"] .mensaje--error:not([hidden])');
@@ -383,6 +487,28 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   await page.waitForFunction(() => !/Inactivo/.test(document.querySelector('[data-pantalla="producto"] .cabeza')?.textContent ?? 'Inactivo'), null, { timeout: 20000 }).catch(() => {});
   v.ok('y reactivarlo lo devuelve al catálogo, con el mismo precio', reactivado && (await c.leerDoc('products/p-tajin')).activo === true && (await c.leerDoc('products/p-tajin')).precioCentavos === 549
     && !/Inactivo/.test(await textoDe(page, '[data-pantalla="producto"] .cabeza')), (await avisos(page)).join(' | '));
+  await atras(page, '[data-pantalla="producto"]');
+
+  // Otra estación cambia el precio mientras la hoja está abierta en el teléfono: no se pisa.
+  await page.fill('[data-vista="productos"] .buscador__campo', 'coca');
+  await page.waitForSelector('[data-vista="productos"] [data-producto="p-coca"]');
+  await page.click('[data-vista="productos"] [data-producto="p-coca"]');
+  await page.waitForSelector('[data-pantalla="producto"] [data-accion="precio"]');
+  await page.click('[data-pantalla="producto"] [data-accion="precio"]');
+  await page.waitForSelector('[data-hoja="precio"] [data-campo="precio"]');
+  await parche('products/p-coca', 'precioCentavos', 219);
+  await page.waitForFunction(() => /\$2\.19/.test(document.querySelector('[data-pantalla="producto"] [data-cifra="precio"]')?.textContent ?? ''), null, { timeout: 20000 }).catch(() => {});
+  await page.fill('[data-hoja="precio"] [data-campo="precio"]', '2.49');
+  await page.click('[data-hoja="precio"] .hoja__pie .btn[type="submit"]');
+  await esperarQueSalga(page, '[data-hoja="precio"] .mensaje--error:not([hidden])', 10000);
+  v.ok('si otra estación cambió el precio con la hoja abierta, no lo pisa: lo dice y queda el precio de la otra estación',
+    /^Otra estación acaba de cambiar el precio de este producto \(ahora: \$2\.19/.test(await textoDe(page, '[data-hoja="precio"] .mensaje')) && (await c.leerDoc('products/p-coca')).precioCentavos === 219
+    && ![...(await c.leerColeccion('priceHistory')).values()].some((e) => e.productId === 'p-coca'), await textoDe(page, '[data-hoja="precio"] .mensaje'));
+  await atras(page, '[data-hoja="precio"]');
+  await page.click('[data-pantalla="producto"] [data-accion="precio"]');
+  await page.waitForSelector('[data-hoja="precio"] [data-campo="precio"]');
+  v.ok('al abrir la hoja otra vez trae el precio que puso la otra estación', (await page.inputValue('[data-hoja="precio"] [data-campo="precio"]')) === '2.19', await page.inputValue('[data-hoja="precio"] [data-campo="precio"]'));
+  await atras(page, '[data-hoja="precio"]');
   await atras(page, '[data-pantalla="producto"]');
 
   await page.fill('[data-vista="productos"] .buscador__campo', 'aguacate');
@@ -503,9 +629,11 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   // ----- Más: reportes
   await page.click('[data-vista="mas"] [data-ir="reportes"]');
   await page.waitForSelector('[data-pantalla="reportes"] [data-zona="kpis"] [data-kpi="total"]', { timeout: 30000 });
+  // El mes (lo primero que abre) y los 7 días suelen sumar lo mismo: se espera a lo pintado después de tocar, no a la cifra.
+  await marcarViejo(page, '[data-pantalla="reportes"] [data-zona="kpis"]');
   await page.click('[data-pantalla="reportes"] .seg__op[data-valor="semana"]');
   const totalSemana = ayer.resumen.totalCentavos + luis.resumen.totalCentavos + totalMaria;
-  const semana = await esperarTexto(page, '[data-pantalla="reportes"] [data-kpi="total"] .kpi__valor', dinero(totalSemana));
+  const semana = await esperarTexto(page, '[data-pantalla="reportes"] [data-zona="kpis"]:not([data-viejo]) [data-kpi="total"] .kpi__valor', dinero(totalSemana));
   v.ok('Reportes de 7 días: el total de los tres turnos cerrados (el de María ya entra)', semana && /^3 turnos cerrados/.test(await textoDe(page, '[data-pantalla="reportes"] [data-kpi="total"] .kpi__detalle'))
     && await cuantos(page, '[data-pantalla="reportes"] [data-zona="abiertos"]') === 0,
   `${await textoDe(page, '[data-pantalla="reportes"] [data-kpi="total"]')} (esperado ${dinero(totalSemana)})`);
@@ -605,7 +733,90 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
   sesion = null;
   await browser.close();
 
-  // =================================================================== 3) sin internet, con la red cortada de verdad
+  // =================================================================== 3) otra zona horaria, lecturas que fallan y guardados rechazados
+  browser = await c.abrirNavegador();
+  // Un teléfono de viaje: su «hoy» no es el de la tienda. La app lo dice en vez de enseñar otros totales sin más.
+  sesion = await c.nuevaPagina(browser, { movil: true, timezoneId: ZONA_LEJANA });
+  ({ page } = sesion);
+  await entrar(page);
+  const avisoZona = await esperarQueSalga(page, '[data-vista="hoy"] [data-zona="zona-horaria"]');
+  v.ok('en otra zona horaria, Hoy avisa de que los días y las horas son los del teléfono, no los de la tienda',
+    avisoZona && /^Este teléfono está en otra zona horaria \(Asia\/(Calcutta|Kolkata)\)\..*no la de la tienda \(Ontario\)/.test(await textoDe(page, '[data-vista="hoy"] [data-zona="zona-horaria"]')),
+    avisoZona ? await textoDe(page, '[data-vista="hoy"] [data-zona="zona-horaria"]') : 'sin aviso');
+  await page.screenshot({ path: `${c.SALIDA}/telefono-otra-zona.png` });
+  await pestana(page, 'ventas');
+  const zonaEnVentas = await esperarQueSalga(page, '[data-vista="ventas"] [data-zona="zona-horaria"]');
+  await pestana(page, 'turnos');
+  const zonaEnTurnos = await esperarQueSalga(page, '[data-vista="turnos"] [data-zona="zona-horaria"]');
+  v.ok('y lo repite en Ventas y en Turnos, sin desbordar la pantalla', zonaEnVentas && zonaEnTurnos && await sinDesborde(page));
+  errores.push(...sesion.errores);
+  await sesion.ctx.close();
+
+  // Una lectura falla: aquí, la ficha del administrador queda inactiva y el servidor le niega el catálogo.
+  sesion = await c.nuevaPagina(browser, { movil: true });
+  ({ page } = sesion);
+  await entrar(page);
+  await esperarTexto(page, '[data-vista="hoy"] [data-cifra="total"]', dinero(d.hoy.total));
+  try {
+    await parche(FICHA_ADMIN, 'activo', false);
+    await pestana(page, 'productos');
+    const avisoFallo = await esperarAviso(page, 'Algunos datos dejaron de actualizarse');
+    const sinLista = await esperarQueSalga(page, '[data-vista="productos"] .vacio');
+    v.ok('si el servidor niega una lectura, Productos dice que no se pudo cargar (no enseña una lista vacía sin más)', sinLista && /^No se pudieron cargar los productos/.test(await textoDe(page, '[data-vista="productos"] .vacio'))
+      && await cuantos(page, '[data-vista="productos"] [data-producto]') === 0, sinLista ? await textoDe(page, '[data-vista="productos"] .vacio') : 'sin mensaje');
+    await pestana(page, 'hoy');
+    const alertaFallo = await esperarQueSalga(page, '[data-vista="hoy"] [data-alerta="sin-actualizar"]');
+    await page.waitForTimeout(MAS_QUE_UN_AVISO_NORMAL_MS);
+    v.ok('y sale un aviso que no se quita solo', avisoFallo && (await avisos(page)).some((a) => a.includes('Algunos datos dejaron de actualizarse')), (await avisos(page)).join(' | '));
+    v.ok('Hoy lo dice arriba y deja a la vista lo último que sí llegó', alertaFallo && /^Algunos datos dejaron de actualizarse.*toca aquí para reintentar/.test(await textoDe(page, '[data-vista="hoy"] [data-alerta="sin-actualizar"]'))
+      && (await textoDe(page, '[data-vista="hoy"] [data-cifra="total"]')) === dinero(d.hoy.total), alertaFallo ? await textoDe(page, '[data-vista="hoy"] [data-alerta="sin-actualizar"]') : 'sin alerta');
+    v.ok('y el indicador ya no dice «En vivo»: dice «Sin actualizar»', (await textoDe(page, '[data-vista="hoy"] .vivo')) === 'Sin actualizar' && (await page.getAttribute('[data-vista="hoy"] .vivo', 'data-estado')) === 'error',
+      await textoDe(page, '[data-vista="hoy"] .vivo'));
+    await page.screenshot({ path: `${c.SALIDA}/telefono-sin-actualizar.png` });
+    await parche(FICHA_ADMIN, 'activo', true);
+    await page.click('[data-vista="hoy"] [data-alerta="sin-actualizar"]');
+    const seQuitan = await page.waitForFunction(() => !document.querySelector('[data-alerta="sin-actualizar"]')
+      && ![...document.querySelectorAll('.aviso')].some((a) => a.textContent.includes('dejaron de actualizarse')), null, { timeout: 30000 }).then(() => true, () => false);
+    const otraVezEnVivo = await esperarTexto(page, '[data-vista="hoy"] .vivo', 'En vivo', 30000);
+    await pestana(page, 'productos');
+    const vuelveLaLista = await esperarCuantos(page, '[data-vista="productos"] [data-producto]', 10, 20000);
+    v.ok('tocar el aviso reintenta: los datos vuelven, los dos avisos se quitan solos y el indicador vuelve a «En vivo»',
+      seQuitan && otraVezEnVivo && vuelveLaLista && (await textoDe(page, '[data-vista="hoy"] [data-cifra="total"]')) === dinero(d.hoy.total),
+      `${await cuantos(page, '[data-vista="productos"] [data-producto]')} productos · ${await textoDe(page, '[data-vista="hoy"] .vivo')} · ${(await avisos(page)).join(' | ') || 'sin avisos'}`);
+
+    // Un guardado que no sale (red a medias) queda en cola; si al final el servidor lo rechaza, se dice igual.
+    await page.fill('[data-vista="productos"] .buscador__campo', 'coca');
+    await page.click('[data-vista="productos"] [data-producto="p-coca"]');
+    await page.waitForSelector('[data-pantalla="producto"] [data-accion="precio"]');
+    await page.click('[data-pantalla="producto"] [data-accion="precio"]');
+    await page.waitForSelector('[data-hoja="precio"] [data-campo="precio"]');
+    const frenoPrecio = await retenerEscrituras(page);
+    await page.fill('[data-hoja="precio"] [data-campo="precio"]', '2.09');
+    await page.click('[data-hoja="precio"] .hoja__pie .btn[type="submit"]');
+    await esperarQueSeVaya(page, '[data-hoja="precio"]');
+    const precioEnCola = await esperarAviso(page, 'guardado en este equipo; se enviará al recuperar la señal.');
+    await parche(FICHA_ADMIN, 'activo', false);
+    await frenoPrecio.soltar();
+    const precioRechazado = await esperarAviso(page, 'No se guardó «COCA-COLA COCA COLA»', 60000);
+    await page.waitForTimeout(MAS_QUE_UN_AVISO_NORMAL_MS);
+    v.ok('un guardado que quedó en cola y que el servidor acaba rechazando se dice con un aviso que no se quita solo, y el precio no cambia',
+      precioEnCola && precioRechazado && (await avisos(page)).some((a) => a.includes('No se guardó «COCA-COLA COCA COLA»')) && (await c.leerDoc('products/p-coca')).precioCentavos === 219,
+      `${(await avisos(page)).join(' | ')} · en el servidor ${(await c.leerDoc('products/p-coca')).precioCentavos}`);
+  } finally {
+    await parche(FICHA_ADMIN, 'activo', true);
+  }
+  // En esta sesión el servidor negó lecturas a propósito: esos errores de consola son lo esperado; cualquier otro, no.
+  const negados = sesion.errores.filter((e) => /^\[console\] \[\w+\] FirebaseError/.test(e));
+  v.ok('esos fallos quedan anotados en la consola con el dato que falló (y no hay ningún otro error)', negados.length > 0 && negados.length === sesion.errores.length, sesion.errores.join(' | ').slice(0, 300));
+  errores.push(...sesion.errores.filter((e) => !negados.includes(e)));
+  sesion = null;
+  await browser.close();
+
+  // =================================================================== 4) sin internet, con la red cortada de verdad
+  // Luis volvió a abrir la Caja 2 por la tarde y todavía no vende nada: un turno abierto para probar el cierre.
+  await sembrarTurno(d.m, { id: 'turno-tarde-luis', persona: d.LUIS, cajaId: 'talbot-2', numeroCaja: 2, cajaNombre: 'Caja 2', abre: en(0, 16, 0), ventas: [] });
+  await c.rest('PATCH', `cajas/talbot-2?${['turnoActual', 'turnoCajero', 'turnoCajeroNombre', 'turnoDesde'].map((campo) => `updateMask.fieldPaths=${campo}`).join('&')}`,
+    c.campos({ turnoActual: 'turno-tarde-luis', turnoCajero: d.LUIS.codigo, turnoCajeroNombre: d.LUIS.nombre, turnoDesde: en(0, 16, 0) }));
   red = await crearRed();
   browser = await c.abrirNavegador();
   sesion = await c.nuevaPagina(browser, { movil: true });
@@ -643,13 +854,121 @@ function esperarTexto(page, selector, esperado, timeout = 20000) {
     await pestana(page, 'productos');
     const catalogoSinRed = await esperarCuantos(page, '[data-vista="productos"] [data-producto]', 10, 20000);
     v.ok('el catálogo también se puede consultar sin internet', catalogoSinRed, `${await cuantos(page, '[data-vista="productos"] [data-producto]')} productos`);
+    await pestana(page, 'hoy');
+    const avisoSinRed = await esperarQueSalga(page, '[data-vista="hoy"] [data-zona="sin-conexion"]');
+    v.ok('y avisa de que esos números son los guardados en el teléfono y puede faltar lo más reciente', avisoSinRed && /^Sin conexión: se muestra lo guardado en este teléfono/.test(await textoDe(page, '[data-vista="hoy"] [data-zona="sin-conexion"]')),
+      avisoSinRed ? await textoDe(page, '[data-vista="hoy"] [data-zona="sin-conexion"]') : 'sin aviso');
     await page.screenshot({ path: `${c.SALIDA}/telefono-sin-internet.png` });
+
+    // Con datos guardados no se verifica un corte (diría «no cuadra» sin ser verdad) ni se cierra un turno.
+    await pestana(page, 'turnos');
+    await page.waitForSelector('[data-vista="turnos"] [data-seccion="periodo"] [data-turno="turno-hoy-luis"]', { timeout: 30000 });
+    const sinRedEnTurnos = await esperarQueSalga(page, '[data-vista="turnos"] [data-zona="sin-conexion"]');
+    await page.click('[data-vista="turnos"] [data-seccion="periodo"] [data-turno="turno-hoy-luis"]');
+    await page.waitForSelector('[data-pantalla="turno"] [data-seccion="efectivo"]', { timeout: 30000 });
+    v.ok('Turnos y la pantalla de un turno avisan igual', sinRedEnTurnos && await cuantos(page, '[data-pantalla="turno"] [data-zona="sin-conexion"]') === 1);
+    await page.click('[data-pantalla="turno"] .pantalla__pie .btn >> nth=1');
+    await page.waitForSelector('[data-hoja="verificar"] .mensaje');
+    v.ok('sin conexión, «Verificar» no compara: pide esperar a que vuelva el internet', (await page.getAttribute('[data-hoja="verificar"] .mensaje', 'data-resultado')) === 'aviso'
+      && /^Sin conexión: para verificar hacen falta las ventas que tiene el servidor/.test(await textoDe(page, '[data-hoja="verificar"] .mensaje')), await textoDe(page, '[data-hoja="verificar"] .mensaje'));
+    await atras(page, '[data-hoja="verificar"]');
+    await atras(page, '[data-pantalla="turno"]');
+    await page.click('[data-vista="turnos"] [data-seccion="abiertos"] [data-turno="turno-tarde-luis"]');
+    await page.waitForSelector('[data-pantalla="turno"] .pantalla__pie .btn--peligro', { timeout: 30000 });
+    await page.click('[data-pantalla="turno"] .pantalla__pie .btn--peligro');
+    await page.waitForSelector('[data-hoja="cerrar-turno"] [data-campo="contado"]');
+    await page.fill('[data-hoja="cerrar-turno"] [data-campo="contado"]', '150.00');
+    await page.click('[data-hoja="cerrar-turno"] .hoja__pie .btn--peligro');
+    const noCierra = await esperarQueSalga(page, '[data-hoja="cerrar-turno"] .mensaje--error:not([hidden])', 45000);
+    v.ok('sin internet no se cierra un turno: hacen falta sus últimas ventas, y lo dice', noCierra && /^No se pudo cerrar: Sin conexión con el servidor/.test(await textoDe(page, '[data-hoja="cerrar-turno"] .mensaje'))
+      && (await c.leerDoc('turnos/turno-tarde-luis')).estado === 'abierto', noCierra ? await textoDe(page, '[data-hoja="cerrar-turno"] .mensaje') : 'sin mensaje');
+    await atras(page, '[data-hoja="cerrar-turno"]');
+    await atras(page, '[data-pantalla="turno"]');
+
+    // Un cambio hecho sin señal queda en cola en el teléfono; cerrar la sesión con cambios sin enviar se avisa.
+    await pestana(page, 'productos');
+    await page.fill('[data-vista="productos"] .buscador__campo', 'jarritos');
+    await page.click('[data-vista="productos"] [data-producto="p-jarritos"]');
+    await page.waitForSelector('[data-pantalla="producto"] [data-accion="precio"]');
+    await page.click('[data-pantalla="producto"] [data-accion="precio"]');
+    await page.waitForSelector('[data-hoja="precio"] [data-campo="precio"]');
+    await page.fill('[data-hoja="precio"] [data-campo="precio"]', '2.39');
+    await page.click('[data-hoja="precio"] .hoja__pie .btn[type="submit"]');
+    await esperarQueSeVaya(page, '[data-hoja="precio"]');
+    const cambioEnCola = await esperarAviso(page, 'guardado en este equipo; se enviará al recuperar la señal.');
+    v.ok('un cambio de precio sin señal queda guardado en el teléfono, y lo dice', cambioEnCola && /\$2\.39/.test(await textoDe(page, '[data-pantalla="producto"] [data-cifra="precio"]'))
+      && (await c.leerDoc('products/p-jarritos')).precioCentavos === 229, (await avisos(page)).join(' | '));
+    await atras(page, '[data-pantalla="producto"]');
+    await page.fill('[data-vista="productos"] .buscador__campo', '');
+    await pestana(page, 'mas');
+    await page.click('[data-vista="mas"] [data-ir="salir"]');
+    await page.waitForSelector('[data-hoja="confirmar"]');
+    v.ok('cerrar la sesión con cambios sin enviar avisa de que no se enviarán hasta volver a entrar', /^Hay cambios guardados sin señal que todavía no se han enviado/.test(await textoDe(page, '[data-hoja="confirmar"] .hoja__texto'))
+      && (await textosDe(page, '[data-hoja="confirmar"] .hoja__pie .btn')).join('|') === 'Cancelar|Cerrar de todos modos', await textoDe(page, '[data-hoja="confirmar"]'));
+    await page.screenshot({ path: `${c.SALIDA}/telefono-salir-sin-enviar.png` });
+    await atras(page, '[data-hoja="confirmar"]');
     await pestana(page, 'hoy');
 
     await red.poner('bien');
     await sesion.ctx.setOffline(false);
     const vuelve = await page.waitForFunction(() => document.querySelector('[data-vista="hoy"] .vivo')?.textContent === 'En vivo', null, { timeout: 60000 }).then(() => true, () => false);
     v.ok('al volver el internet, vuelve a «En vivo» sola', vuelve, await textoDe(page, '[data-vista="hoy"] .vivo').catch(() => ''));
+    v.ok('y el aviso de «sin conexión» se quita', await esperarQueSeVaya(page, '[data-vista="hoy"] [data-zona="sin-conexion"]', 30000));
+    const jarritos = await esperarDoc('products/p-jarritos', (p) => p.precioCentavos === 239);
+    const historialJarritos = [...(await c.leerColeccion('priceHistory')).values()].filter((e) => e.productId === 'p-jarritos');
+    v.ok('el cambio de precio hecho sin señal llega solo al servidor, con su historial', jarritos.precioCentavos === 239 && jarritos.actualizadoPor === c.ADMIN.correo
+      && historialJarritos.length === 1 && historialJarritos[0].precioAnteriorCentavos === 229 && historialJarritos[0].precioNuevoCentavos === 239,
+    JSON.stringify({ precio: jarritos.precioCentavos, historial: historialJarritos.map((e) => [e.precioAnteriorCentavos, e.precioNuevoCentavos]) }));
+
+    // Red a medias: el servidor contesta, pero el guardado del cierre no sale. Queda en cola y se dice, para no cerrarlo dos veces.
+    await pestana(page, 'turnos');
+    await page.click('[data-vista="turnos"] [data-seccion="abiertos"] [data-turno="turno-tarde-luis"]');
+    await page.waitForSelector('[data-pantalla="turno"] .pantalla__pie .btn--peligro', { timeout: 30000 });
+    const frenoCierre = await retenerEscrituras(page);
+    await page.click('[data-pantalla="turno"] .pantalla__pie .btn--peligro');
+    await page.waitForSelector('[data-hoja="cerrar-turno"] [data-campo="contado"]');
+    await page.fill('[data-hoja="cerrar-turno"] [data-campo="contado"]', '150.00');
+    await page.click('[data-hoja="cerrar-turno"] .hoja__pie .btn--peligro');
+    await esperarQueSeVaya(page, '[data-hoja="cerrar-turno"]', 45000);
+    const cierreEnCola = await esperarAviso(page, 'El cierre quedó en cola');
+    await page.waitForTimeout(MAS_QUE_UN_AVISO_NORMAL_MS);
+    v.ok('si el guardado del cierre no sale, queda en cola y lo dice un aviso que no se quita solo', cierreEnCola && (await avisos(page)).some((a) => a.includes('El cierre quedó en cola') && a.includes('No lo cierres otra vez'))
+      && (await c.leerDoc('turnos/turno-tarde-luis')).estado === 'abierto', (await avisos(page)).join(' | '));
+    await page.screenshot({ path: `${c.SALIDA}/telefono-cierre-en-cola.png` });
+    await frenoCierre.soltar();
+    const tarde = await esperarDoc('turnos/turno-tarde-luis', (tu) => tu.estado === 'cerrado');
+    const dichoCerrado = await esperarAviso(page, 'Turno cerrado', 30000);
+    v.ok('en cuanto sale, el turno queda cerrado con su conteo, la caja libre y el aviso cambia a «Turno cerrado»', tarde.estado === 'cerrado' && tarde.efectivoContadoCentavos === 15000 && tarde.diferenciaCentavos === 0
+      && tarde.cerradoPor === c.ADMIN.correo && tarde.cierreForzado === true && (await c.leerDoc('cajas/talbot-2')).turnoActual === null
+      && dichoCerrado && !(await avisos(page)).some((a) => a.includes('quedó en cola')),
+    `${JSON.stringify({ estado: tarde.estado, contado: tarde.efectivoContadoCentavos, dif: tarde.diferenciaCentavos })} · ${(await avisos(page)).join(' | ')}`);
+    await atras(page, '[data-pantalla="turno"]');
+    await pestana(page, 'mas');
+    await page.click('[data-vista="mas"] [data-ir="salir"]');
+    await page.waitForSelector('[data-hoja="confirmar"]');
+    v.ok('con todo enviado, cerrar la sesión ya no avisa de cambios sin enviar', (await textoDe(page, '[data-hoja="confirmar"] .hoja__texto')) === '¿Cerrar la sesión en este teléfono?'
+      && (await textosDe(page, '[data-hoja="confirmar"] .hoja__pie .btn')).join('|') === 'Cancelar|Cerrar sesión', await textoDe(page, '[data-hoja="confirmar"]'));
+    await atras(page, '[data-hoja="confirmar"]');
+    await pestana(page, 'hoy');
+
+    // Wifi con señal pero sin internet: el teléfono cree que tiene red (no hay aviso del sistema) y el servidor no contesta.
+    await red.poner('colgar');
+    const t1 = Date.now();
+    await page.reload({ waitUntil: 'commit', timeout: 60000 }).catch(() => {});
+    const abreColgada = await page.waitForSelector('.cascara', { timeout: 60000 }).then(() => true, () => false);
+    const segColgada = (Date.now() - t1) / 1000;
+    const totalColgada = await esperarTexto(page, '[data-vista="hoy"] [data-cifra="total"]', dinero(d.hoy.total), 30000);
+    v.ok('con wifi pero sin internet (nadie contesta), la app abre igual, con lo último que recibió', abreColgada && totalColgada && await cuantos(page, '[data-pantalla="entrar"]') === 0 && segColgada < 30,
+      `${segColgada.toFixed(1)} s · ${await textoDe(page, '[data-vista="hoy"] [data-cifra="total"]').catch(() => '')}`);
+    const diceSinConexion = await esperarTexto(page, '[data-vista="hoy"] .vivo', 'Sin conexión', 30000);
+    const avisoColgada = await esperarQueSalga(page, '[data-vista="hoy"] [data-zona="sin-conexion"]');
+    v.ok('y a los pocos segundos dice «Sin conexión» y pone el aviso, aunque el teléfono crea que tiene red', diceSinConexion && avisoColgada && await page.evaluate(() => navigator.onLine) === true,
+      `${await textoDe(page, '[data-vista="hoy"] .vivo').catch(() => '')} · el teléfono dice que ${await page.evaluate(() => navigator.onLine) ? 'tiene' : 'no tiene'} red`);
+    await red.poner('bien');
+    const vuelveColgada = await esperarTexto(page, '[data-vista="hoy"] .vivo', 'En vivo', 90000);
+    const seQuitaColgada = await esperarQueSeVaya(page, '[data-vista="hoy"] [data-zona="sin-conexion"]', 30000);
+    v.ok('cuando el internet vuelve, se pone «En vivo» y quita el aviso sola, sin tocar nada', vuelveColgada && seQuitaColgada && (await textoDe(page, '[data-vista="hoy"] [data-cifra="total"]')) === dinero(d.hoy.total),
+      `${await textoDe(page, '[data-vista="hoy"] .vivo').catch(() => '')} · ${await cuantos(page, '[data-vista="hoy"] [data-zona="sin-conexion"]')} aviso(s)`);
   }
   errores.push(...sesion.errores);
   sesion = null;

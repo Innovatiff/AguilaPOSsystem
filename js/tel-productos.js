@@ -16,12 +16,13 @@ import { camaraDisponible, abrirEscaner, mensajeCamara, confirmarLectura } from 
 import { mensajeError } from './auth.js';
 import { avisar } from './avisos.js';
 import { cuando, fechaCorta } from './bo.js';
-import { ordenarCatalogo, buscarEnCatalogo, cuentasDelCatalogo, cambiosDePrecio } from './tel-calculos.js';
+import { ordenarCatalogo, buscarEnCatalogo, cuentasDelCatalogo, cambiosDePrecio, mismoPrecio } from './tel-calculos.js';
 import {
   crearVista, abrirPantalla, abrirHoja, abrirCapa, confirmar, registrarPantalla, abrir, seccion, datos as listaDatos, chip, boton, botonBarra, icono,
   pildora, buscador, campo, entrada, opciones, mensaje, vacio, esqueleto, porTandas, unaVezPorCuadro, fila, listaDeFilas,
 } from './tel-ui.js';
 import { datos, alCambiar, pedirCatalogo, quien } from './tel-datos.js';
+import { vigilarEnvio } from './tel-piezas.js';
 
 const nombreCompleto = (p) => [p.marca, p.nombre].filter(Boolean).join(' ');
 const precioSeguro = (centavos) => (Number.isInteger(centavos) && centavos >= 0 ? formatearPrecio(centavos) : '—');
@@ -33,13 +34,13 @@ function precioDeCaja(p) {
   return porLibra !== null ? `${formatearPrecio(porLibra)}/lb` : precioSeguro(p.precioCentavos);
 }
 
-/** Un guardado que quedó en cola puede ser rechazado después por el servidor: se avisa. */
+/** Un guardado que quedó en cola puede ser rechazado después por el servidor: se avisa (y cuenta como «sin enviar» hasta entonces). */
 function vigilarRechazo(promesa, nombre, cambioPrecio = false) {
-  promesa.catch((error) => {
+  vigilarEnvio(promesa, (error) => {
     const detalle = error?.code === 'permission-denied' && cambioPrecio
       ? t('el precio cambió en otra estación; ábrelo de nuevo y revisa')
       : mensajeError(error);
-    avisar(t('No se guardó «{nombre}»: {detalle}', { nombre, detalle }), 'error', 0);
+    return t('No se guardó «{nombre}»: {detalle}', { nombre, detalle });
   });
 }
 
@@ -155,7 +156,11 @@ async function escanearYAbrir() {
 
 // ------------------------------------------------------------- cambiar el precio
 
-/** Hoja para cambiar el precio. `obtener()` da el producto tal como está ahora (la pantalla lo mantiene al día). */
+/**
+ * Hoja para cambiar el precio. `obtener()` da el producto tal como está ahora (la pantalla lo mantiene al día).
+ * La hoja enseña el precio que había al abrirla: si entretanto otra estación lo cambió, no se guarda
+ * (lo que se ve ya es viejo y guardarlo desharía ese cambio sin que nadie lo note).
+ */
 function hojaPrecio(obtener) {
   const inicial = obtener();
   const porPeso = inicial.unidadVenta === 'peso';
@@ -194,6 +199,10 @@ function hojaPrecio(obtener) {
           aviso.mostrar('error', error.message);
           return;
         }
+        if (!mismoPrecio(inicial, actual)) {
+          aviso.mostrar('error', t('Otra estación acaba de cambiar el precio de este producto (ahora: {precio}). Cierra esta hoja y vuelve a abrirla para verlo antes de cambiarlo.', { precio: precioDeCaja(actual) }));
+          return;
+        }
         const { cambios, error } = cambiosDePrecio(actual, valores);
         if (error) {
           aviso.mostrar('error', {
@@ -214,16 +223,22 @@ function hojaPrecio(obtener) {
           const { promesa, cambioPrecio } = actualizarProducto(actual, cambios, datos.personal.usuario);
           promesa.catch(() => {});
           const resultado = await esperarConfirmacion(promesa);
-          if (resultado === 'pendiente') vigilarRechazo(promesa, actual.nombre, cambioPrecio);
+          if (resultado === 'pendiente') vigilarRechazo(promesa, nombreCompleto(actual), cambioPrecio);
           const nombre = nombreCompleto(actual);
           avisarGuardado(nombre, resultado, t('«{nombre}» guardado.', { nombre }));
           hoja.cerrar(true);
         } catch (fallo) {
-          aviso.mostrar('error', fallo?.code === 'permission-denied'
+          const texto = fallo?.code === 'permission-denied'
             ? t('El servidor rechazó el cambio. Si cambiaste el precio, puede que otra estación lo haya cambiado antes: cierra y vuelve a abrir el producto.')
-            : mensajeError(fallo));
-          guardar.disabled = false;
-          cancelar.disabled = false;
+            : mensajeError(fallo);
+          if (hoja.abierta) {
+            aviso.mostrar('error', texto);
+            guardar.disabled = false;
+            cancelar.disabled = false;
+          } else {
+            // La hoja se descartó mientras se guardaba: el fallo se dice igual, y no se quita solo.
+            avisar(t('No se guardó «{nombre}»: {detalle}', { nombre: nombreCompleto(actual), detalle: texto }), 'error', 0);
+          }
         }
       });
       return forma;
@@ -260,7 +275,7 @@ function pantallaProducto({ id }) {
           const { promesa } = actualizarProducto(actual, { activo: activar }, datos.personal.usuario);
           promesa.catch(() => {});
           const resultado = await esperarConfirmacion(promesa);
-          if (resultado === 'pendiente') vigilarRechazo(promesa, actual.nombre);
+          if (resultado === 'pendiente') vigilarRechazo(promesa, nombreCompleto(actual));
           const valores = { nombre, pendiente: resultado === 'pendiente' ? ` ${t('(se enviará al recuperar la señal)')}` : '' };
           avisar(activar ? t('«{nombre}» reactivado{pendiente}.', valores) : t('«{nombre}» desactivado{pendiente}.', valores), activar ? 'ok' : 'info');
         } catch (error) {
@@ -379,11 +394,21 @@ function pantallaNuevo({ upc = '' } = {}) {
       fiscal.classList.add('opciones--dos');
       const cPlu = entrada({ inputmode: 'numeric', maxlength: 5, 'data-campo': 'plu' });
       const cProveedor = entrada({ maxlength: LIMITES.proveedor, 'data-campo': 'proveedor' });
-      const tiendas = h('fieldset', { class: 'opciones', dataset: { campo: 'tiendas' } }, h('legend', { text: t('Tiendas') }),
-        datos.tiendas.length
-          ? datos.tiendas.map((tienda) => h('label', { class: 'opcion' },
-            h('input', { type: 'checkbox', value: tienda.id, checked: tienda.activo !== false }), h('span', { text: tienda.nombre })))
-          : h('p', { class: 'nota', text: t('Sin tiendas registradas.') }));
+      const tiendas = h('fieldset', { class: 'opciones', dataset: { campo: 'tiendas' } });
+      // Las tiendas pueden llegar después de abrir la pantalla (mala señal): se pintan al llegar.
+      // Una vez puestas ya no se repintan, para no pisar las casillas que se hayan tocado.
+      let tiendasPuestas = false;
+      const pintarTiendas = () => {
+        if (tiendasPuestas) return;
+        tiendasPuestas = datos.tiendas.length > 0;
+        tiendas.replaceChildren(h('legend', { text: t('Tiendas') }),
+          ...(tiendasPuestas
+            ? datos.tiendas.map((tienda) => h('label', { class: 'opcion' },
+              h('input', { type: 'checkbox', value: tienda.id, checked: tienda.activo !== false }), h('span', { text: tienda.nombre })))
+            : [h('p', { class: 'nota', text: t('Sin tiendas registradas.') })]));
+      };
+      pintarTiendas();
+      pantalla.alCerrar(alCambiar('tiendas', pintarTiendas));
       const rotuloPrecio = h('span', { class: 'campo__rotulo', text: t('Precio ($) *') });
       const campoPrecio = h('label', { class: 'campo' }, rotuloPrecio, cPrecio);
       const campoLibra = campo(t('Precio por libra ($/lb) *'), cLibra, t('Es lo que cobra la caja al pesar.'));
@@ -510,13 +535,15 @@ function pantallaNuevo({ upc = '' } = {}) {
           const { id, producto, promesa } = crearProducto(preparado, datos.personal.usuario);
           promesa.catch(() => {});
           const resultado = await esperarConfirmacion(promesa);
-          if (resultado === 'pendiente') vigilarRechazo(promesa, producto.nombre);
+          if (resultado === 'pendiente') vigilarRechazo(promesa, nombreCompleto(producto));
           const completo = nombreCompleto(producto);
           avisarGuardado(completo, resultado, t('«{nombre}» creado.', { nombre: completo }));
           await pantalla.cerrar();
           abrir('producto', { id });
         } catch (error) {
-          fallo(mensajeError(error));
+          // Si la pantalla se cerró mientras se guardaba, el fallo se dice con un aviso que no se quita solo.
+          if (pantalla.abierta) fallo(mensajeError(error));
+          else avisar(t('No se guardó «{nombre}»: {detalle}', { nombre: preparado.nombre, detalle: mensajeError(error) }), 'error', 0);
         } finally {
           guardando = false;
           guardar.disabled = false;

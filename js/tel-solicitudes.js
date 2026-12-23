@@ -19,6 +19,7 @@ import {
   unaVezPorCuadro, fila, listaDeFilas,
 } from './tel-ui.js';
 import { datos, quien } from './tel-datos.js';
+import { vigilarEnvio } from './tel-piezas.js';
 
 const RESUELTAS_A_LA_VISTA = 30;
 const momento = (marca) => (marca?.toMillis ? cuando(marca) : t('ahora'));
@@ -27,6 +28,15 @@ const codigoDe = (p) => [p?.upc, p?.plu ? `PLU ${p.plu}` : null].filter(Boolean)
 const chipDeTipo = (s) => (s.tipo === 'alta' ? chip(t('Alta'), 'info') : chip(t('Baja'), 'alerta'));
 const pendientesS = (n) => (n === 1 ? t('1 pendiente') : t('{n} pendientes', { n }));
 const enCola = (resultado) => (resultado === 'pendiente' ? ` ${t('(se enviará al recuperar la señal)')}` : '');
+
+/**
+ * Lo que quedó en cola (sin señal) puede ser rechazado después por el servidor,
+ * cuando ya nadie mira esta pantalla: se dice con un aviso que no se quita solo.
+ */
+function vigilarSiEnCola(resultado, promesa, nombre) {
+  if (resultado !== 'pendiente') return;
+  vigilarEnvio(promesa, (error) => t('No se guardó «{nombre}»: {detalle}', { nombre, detalle: mensajeError(error) }));
+}
 
 /** Lo que se cobró en la caja por un código que no estaba en el catálogo (solo referencia). */
 function textoVendido(vendido) {
@@ -54,13 +64,19 @@ function hojaRechazo(solicitud) {
         try {
           const promesa = rechazar(solicitud, nota.value, datos.personal);
           promesa.catch(() => {});
-          await esperarConfirmacion(promesa, 8000);
-          avisar(t('Solicitud rechazada.'), 'info');
+          const resultado = await esperarConfirmacion(promesa, 8000);
+          vigilarSiEnCola(resultado, promesa, solicitud.productoNombre);
+          avisar(t('Solicitud rechazada{pendiente}.', { pendiente: enCola(resultado) }), 'info');
           hoja.cerrar(true);
         } catch (error) {
-          aviso.mostrar('error', mensajeError(error));
-          rechazarBtn.disabled = false;
-          cancelar.disabled = false;
+          if (hoja.abierta) {
+            aviso.mostrar('error', mensajeError(error));
+            rechazarBtn.disabled = false;
+            cancelar.disabled = false;
+          } else {
+            // La hoja se descartó mientras se enviaba: el fallo se dice igual.
+            avisar(t('No se guardó «{nombre}»: {detalle}', { nombre: solicitud.productoNombre, detalle: mensajeError(error) }), 'error', 0);
+          }
         }
       });
       hoja.fijarPie(cancelar, rechazarBtn);
@@ -101,9 +117,14 @@ function pantallaSolicitud(solicitud, obtenerLista, alCerrar) {
         try {
           await accion();
         } catch (error) {
-          aviso.mostrar('error', error?.campo ? error.message : mensajeError(error));
-          error?.campo?.focus?.();
-          aviso.scrollIntoView({ block: 'nearest' });
+          if (pantalla.abierta) {
+            aviso.mostrar('error', error?.campo ? error.message : mensajeError(error));
+            error?.campo?.focus?.();
+            aviso.scrollIntoView({ block: 'nearest' });
+          } else if (error?.campo === undefined) {
+            // La pantalla se cerró mientras se enviaba: el fallo se dice igual.
+            avisar(t('No se guardó «{nombre}»: {detalle}', { nombre: solicitud.productoNombre, detalle: mensajeError(error) }), 'error', 0);
+          }
         } finally {
           bloquear(false);
         }
@@ -156,6 +177,7 @@ function pantallaSolicitud(solicitud, obtenerLista, alCerrar) {
           const envio = aprobarBaja(solicitud, datos.personal);
           envio.catch(() => {});
           const resultado = await esperarConfirmacion(envio, 8000);
+          vigilarSiEnCola(resultado, envio, solicitud.productoNombre);
           avisar(t('«{nombre}» quitado del catálogo{pendiente}.', { nombre: solicitud.productoNombre, pendiente: enCola(resultado) }), 'info');
           propia = true;
           pantalla.cerrar();
@@ -242,6 +264,7 @@ function pantallaSolicitud(solicitud, obtenerLista, alCerrar) {
         const { producto, promesa: envio } = aprobarAlta(solicitud, { precioCentavos, precioPorLbCentavos, claseFiscal }, datos.personal, otras);
         envio.catch(() => {});
         const resultado = await esperarConfirmacion(envio, 8000);
+        vigilarSiEnCola(resultado, envio, solicitud.productoNombre);
         let juntas = '';
         if (otras.length === 1) juntas = ` ${t('También se resolvió la otra solicitud del mismo código.')}`;
         else if (otras.length > 1) juntas = ` ${t('También se resolvieron las otras {n} solicitudes del mismo código.', { n: otras.length })}`;
