@@ -2,8 +2,9 @@
  * Service worker de Catálogo Águila.
  *
  * - Guarda la cáscara de las apps, el back office, la caja registradora
- *   (/caja/) y el Catálogo del personal (/catalogo/): páginas, CSS, JS, SDK y
- *   decodificador vendidos, fuente, iconos.
+ *   (/caja/), el Catálogo del personal (/catalogo/) y la app de teléfono de
+ *   la administración (/telefono/): páginas, CSS, JS, SDK y decodificador
+ *   vendidos, fuente, iconos.
  *   Sin red, la caja sigue abriendo y vendiendo desde la caché: también al
  *   recargarla o al prender la computadora sin internet.
  * - js/config.js (se genera al desplegar; no está en el repositorio) se guarda
@@ -73,17 +74,21 @@ const CASCARA = [
   'catalogo/codigos.html',
   'catalogo/empacados.html',
   'catalogo/solicitudes.html',
+  'telefono/',
+  'telefono/index.html',
   'manifest.webmanifest',
   'caja/manifest.webmanifest',
   'caja/consulta.webmanifest',
   'caja/cliente.webmanifest',
   'catalogo/manifest.webmanifest',
+  'telefono/manifest.webmanifest',
   'css/base.css',
   'css/caja.css',
   'css/codigos.css',
   'css/cliente.css',
   'css/etiquetas.css',
   'css/recibo.css',
+  'css/telefono.css',
   'fonts/Oswald-Variable.woff2',
   'icons/aguila.svg',
   'icons/icono-180.png',
@@ -140,6 +145,7 @@ const CASCARA = [
   'js/i18n/en-backoffice.js',
   'js/i18n/en-catalogo.js',
   'js/i18n/en-admin.js',
+  'js/i18n/en-telefono.js',
   'js/inicio.js',
   'js/inventario.js',
   'js/login.js',
@@ -162,6 +168,19 @@ const CASCARA = [
   'js/recibo.js',
   'js/solicitudes.js',
   'js/teclado-caja.js',
+  'js/tel-app.js',
+  'js/tel-calculos.js',
+  'js/tel-datos.js',
+  'js/tel-hoy.js',
+  'js/tel-mas.js',
+  'js/tel-movimientos.js',
+  'js/tel-piezas.js',
+  'js/tel-productos.js',
+  'js/tel-reportes.js',
+  'js/tel-solicitudes.js',
+  'js/tel-turnos.js',
+  'js/tel-ui.js',
+  'js/tel-ventas.js',
   'js/ticket.js',
   'js/traducir-pagina.js',
   'js/turnos.js',

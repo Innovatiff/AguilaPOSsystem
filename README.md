@@ -6,7 +6,7 @@ framework, no bundler, no build step: the repo root is the site. Firebase
 (Firestore + Auth) for data and staff login. UI in Spanish, money in CAD
 integer cents, never floats.
 
-Four apps share the site, the data and the service worker:
+Five apps share the site, the data and the service worker:
 
 | app | where | who | what |
 |---|---|---|---|
@@ -14,6 +14,7 @@ Four apps share the site, the data and the service worker:
 | **Caja** (register) | `caja/` | every active staff member | sell: scan, weigh, department keys, discounts and returns with admin approval, cash/debit/credit, receipts; each cashier opens and closes **their own shift with only their 6-digit PIN**, and the close prints their Z report with what they sold and their hours. **Customer display** on a second screen or a tablet: `caja/cliente.html` |
 | **Catálogo** | `catalogo/` | staff an admin allowed (**Empleados → Puede usar la app Catálogo**) | search and scan products, edit their data (**never the price, unit or tax class**), print shelf tags, **receive deliveries** (what came in, how many), and **request** new products (without price) and removals, which an admin resolves in the back office. No way into the back office |
 | **Consulta de precios** | `caja/consulta.html` | every active staff member | price check on a phone (camera) or a PC (USB scanner) |
+| **Teléfono** | `telefono/` | **admins only** | the back office as a phone app: today's sales live, tickets, shifts (with admin close), prices and new products with the camera, requests, live activity and reports; see [Teléfono](#teléfono-the-back-office-as-a-phone-app-telefono) |
 
 ## Layout
 
@@ -25,6 +26,7 @@ Four apps share the site, the data and the service worker:
 | `inventario.html`, `js/pantalla-inventario.js`, `js/inventario.js`, `js/recepciones.js`, `js/existencias.js` | **Ajuste rápido**: scan or type a product and count how many there are in the store and in the warehouse (boxes × pieces per box + loose), expiry date and country of origin; the stock table per store (now in the store and in the warehouse: last count minus register sales, plus deliveries; total, expiry, origin, last count) with CSV. Receive deliveries (scan or search products, pieces or kg, supplier, invoice) and see what came in: per product (how much, in how many deliveries, last one, suppliers) and per delivery; admins can void a delivery; CSV. Also in the Catálogo app as **Recibir mercancía** |
 | `turnos.html`, `js/bo-turnos.js` | open shifts now and shifts of a period: hours, sales, expected/counted cash, over/short; shift detail with its Z (or X) report, verification against the sales, admin close |
 | `reportes.html`, `js/bo-reportes.js` | reports of a period from the shift summaries: totals, tax, by day, payment methods, by person (hours), by register, top products, department sales, control counters; print and CSV |
+| `telefono/`, `js/tel-*.js`, `css/telefono.css`, `js/i18n/en-telefono.js` | the admin phone app (one page): sign-in, bottom tabs, screens and sheets that follow the phone's back button; it reads and writes through the same data modules as the pages above |
 | `gestion/cajas.html`, `gestion/configuracion.html`, `gestion/tiendas.html`, `gestion/empleados.html`, `gestion/datos.html` | registers, POS settings, stores (receipt header), employees (email, PIN, Catálogo permission), CSV import/export |
 | `solicitudes.html`, `js/gestion-solicitudes.js`, `js/solicitudes.js` | requests from the Catálogo app and the registers: add a product (the admin sets price and tax class) or remove one; requests for the same barcode are resolved together; badge with the pending count in the sidebar |
 | `catalogo/`, `js/catalogo-solicitudes.js`, `herramientas/paginas-catalogo.mjs` | the staff Catálogo app: `entrar.html` (email + PIN), products, receive deliveries, quick capture, tags, barcode sheet, my requests. Its products, inventory, capture, tags, barcode sheet and packed-in-store pages are generated from the back office ones (`node herramientas/paginas-catalogo.mjs`; a unit test checks they are up to date); the shared screens switch to staff mode by app and role |
@@ -72,7 +74,8 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   evaluating a request after a fixed number of expressions); keep it green
   when touching the rules.
 - `npm run test:unitarias` runs only the pure unit tests (ticket math, cash
-  rounding, shift summary, Code 128 decoded back with ZXing, barcodes, CSV…).
+  rounding, shift summary, Code 128 decoded back with ZXing, barcodes, CSV,
+  the figures of the phone app…).
 - `npm run test:e2e` runs the browser scenarios in `pruebas/e2e/` against the
   Auth and Firestore emulators: `caja` (assign a computer, open a shift, sell,
   approvals, return, cash drop, lock, close with Z), `backoffice` (dashboard,
@@ -86,6 +89,11 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   typed on it reach the register, a reload does not open another, and with
   pop-ups blocked or without the window permission it says so and offers the
   button), `sinred` (the register with the network really cut, see below),
+  `telefono` (the admin phone app on an emulated phone over a seeded store
+  day: sign-in for admins only, every tab, closing an open shift, a price
+  change with its history, the camera reading a known and an unknown code,
+  approving and rejecting requests, English, and reopening with the network
+  cut),
   plus access, employees, products, capture, printing and phone. It serves a temporary copy of the site
   with `js/config.js` pointing at the emulators, so your real config is
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
@@ -290,6 +298,83 @@ A sidebar (folding into a menu button on narrow screens) groups the pages:
   field: stock lives in its own collection (`existencias/`, see
   [docs/esquema.md](docs/esquema.md)) and the catalog schema is untouched.
 - **Empleados**, **Cajas**, **Tiendas**, **Configuración** (see setup).
+
+## Teléfono: the back office as a phone app (`/telefono/`)
+
+The back office redesigned for one hand and a small screen. It is a separate
+one-page app (`telefono/index.html`): the computer pages are untouched and
+stay the place for printing, CSV files and setup. **Admins only**: it has its
+own sign-in screen (email and password, or code and PIN) and an account that
+is not an admin is told so and signed out again. It uses the same Firebase app
+as the back office, so on one device the session is shared with the computer
+pages, and it reads and writes through the same data modules and the same
+security rules: it needs no rules of its own.
+
+Open `https://<site>/telefono/` on the phone and install it from **Más →
+Instalar en el teléfono** (Android, Chrome: **Instalar ahora**, or the menu →
+*Install app*; iPhone, Safari: Share → *Add to Home Screen*). From then on it
+opens full screen from its own icon.
+
+Five tabs at the bottom:
+
+- **Hoy**: sold today in all registers (with tax, returns subtracted), tickets,
+  average ticket and tax collected; a live indicator (*En vivo*, *Conectando…*
+  or *Sin conexión*); notices for pending requests and for today's shortages
+  (tap to open them); every register with who has it open and how much it has
+  sold; sales by hour (chart with its table); payment methods; the latest
+  tickets and the shifts closed today.
+- **Ventas**: every transaction of today, yesterday, the last 7 days or chosen
+  dates (up to 31 days at a time): search by receipt number or item, filters
+  (status, audit flag, payment method, register, associate), and each ticket
+  with its items, payment, audit history, the receipt as it prints (**Reimprimir
+  recibo** sends a copy marked COPIA to the phone's own print dialog), its
+  shift and, for a return, its original ticket. Cancelled tickets are listed
+  too and never count as sold.
+- **Turnos**: the shifts open right now and those of a period (today,
+  yesterday, 7 days, this month) with totals, hours, shortages and overages. A
+  shift explains its cash step by step (float, cash sales, returns, drops,
+  cash in, payouts, then expected, counted and over/short), shows its X or Z
+  report (and can print it), verifies the stored report against the sales and
+  lets the admin
+  **close a shift that was left open**: counted cash (optional) and a note,
+  stored as a forced close in the admin's name exactly as `turnos.html` does.
+  Like there, the report is computed from what the server holds at that
+  moment, so closing needs a connection.
+- **Productos**: search by name, brand or code, or scan with the camera;
+  filters for pending tags and inactive products. A product shows its price,
+  code, tax class, stores, last printed tag and price history. The admin can
+  **change the price** (per pound for products sold by weight), deactivate or
+  reactivate it, and **add a new product**, also straight from a scanned code
+  that is not in the catalog. A price change goes through the same function as
+  on the computer: the price history is written and the tag is left pending.
+  Editing names or codes and printing tags stay on the computer.
+- **Más**: **Solicitudes** (approve an add request by setting its price and tax
+  class, with the requests for the same barcode resolved together; reject with
+  a note), **Movimientos en vivo** (each register action as it happens, filter
+  by type, tap a row to open its receipt), **Reportes** (today, 7 days, this
+  month, last month or chosen dates: totals, by day, payment methods, by
+  person, by register, top products, departments, tax and control counters,
+  with filters by store and register; printing and CSV stay on the computer),
+  links to the pages that only exist in the computer version, language,
+  install, and sign out.
+
+Every screen and bottom sheet is an entry in the browser history, so the
+phone's **back** button or gesture closes the one on top instead of leaving
+the app. Without internet the app still opens (service worker) with the saved
+session and the last data the phone received (Firestore's local cache), says
+*Sin conexión*, and returns to *En vivo* by itself. A price or an approval
+entered without signal is queued, the notice says *se enviará al recuperar la
+señal*, and it is sent when the signal returns.
+
+| file | what |
+|---|---|
+| `telefono/index.html`, `telefono/manifest.webmanifest`, `css/telefono.css` | the page, its install manifest (scope `/telefono/`) and its styles (light theme, safe areas for notches, large touch targets) |
+| `js/tel-app.js` | start-up, sign-in, the shell with the tab bar |
+| `js/tel-ui.js` | the phone UI kit: tabs, screens that slide in, bottom sheets, lists, tiles, charts, toasts |
+| `js/tel-datos.js` | the live data the tabs share (today's sales and shifts, registers, stores, pending requests, the catalog on demand) and the connection state |
+| `js/tel-calculos.js` | every figure the app shows, as pure functions over the same sale and shift summaries the register writes (unit tested in `pruebas/unitarias/telefono.test.mjs`) |
+| `js/tel-hoy.js`, `js/tel-ventas.js`, `js/tel-turnos.js`, `js/tel-productos.js`, `js/tel-mas.js`, `js/tel-solicitudes.js`, `js/tel-movimientos.js`, `js/tel-reportes.js`, `js/tel-piezas.js` | the tabs and their screens |
+| `js/i18n/en-telefono.js` | its English |
 
 ## The register (`/caja/`)
 
@@ -771,11 +856,12 @@ entered the catalog in the meantime, nothing is created and the card says so.
 
 ## Languages (Español / English)
 
-Every app (back office, register, customer display, price check, Catálogo and
-the sign-in pages) works in Spanish, the default, or in Canadian English. The
-globe button switches: in the sidebar, in the register's top bar, in the price
-check header, on the sign-in pages, and on a customer display that is not
-showing a register yet.
+Every app (back office, register, customer display, price check, Catálogo, the
+admin phone app and the sign-in pages) works in Spanish, the default, or in
+Canadian English. The globe button switches: in the sidebar, in the register's
+top bar, in the price check header, on the sign-in pages, and on a customer
+display that is not showing a register yet. In the phone app it is **Más →
+Idioma**.
 
 - The choice is kept **per device** (`localStorage`, key `aguila.idioma`) and
   applies to every page of the site on that device until someone switches
@@ -1049,8 +1135,10 @@ with a simulated scale.
 ## Phones: installable apps and camera scanning
 
 Staff use **Consulta de precios** (`caja/consulta.html`) on their phones: it
-installs on the home screen and scans with the camera. Admins can also run the
-back office on a phone or tablet: the sidebar folds behind a menu button,
+installs on the home screen and scans with the camera. Admins have their own
+phone app at `/telefono/` (see
+[Teléfono](#teléfono-the-back-office-as-a-phone-app-telefono)); the computer
+pages of the back office also open on a phone or tablet: the sidebar folds behind a menu button,
 product results render as cards, dialogs take the whole screen, and tapping a
 product opens a **ficha de consulta** (big price, tax indicator, UPC, stores,
 the tag as it prints, pending-tag status, price history) with an **Editar**

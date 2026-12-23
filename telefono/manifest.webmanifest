@@ -1,0 +1,18 @@
+{
+  "id": "/telefono/",
+  "name": "Águila POS · Teléfono",
+  "short_name": "Águila POS",
+  "description": "La administración de Águila Marketplace en el teléfono: ventas del día, tickets, turnos, precios y solicitudes.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1c1f24",
+  "theme_color": "#1c1f24",
+  "icons": [
+    { "src": "../icons/icono-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "../icons/icono-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "../icons/icono-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -130,7 +130,7 @@ function archivosDelSitio() {
   const js = readdirSync(join(RAIZ, 'js')).filter((n) => n.endsWith('.js') && !['config.js', 'config.example.js'].includes(n)).map((n) => `js/${n}`);
   const html = [
     ...readdirSync(RAIZ).filter((n) => n.endsWith('.html')),
-    ...['gestion', 'caja', 'catalogo'].flatMap((c) => readdirSync(join(RAIZ, c)).filter((n) => n.endsWith('.html')).map((n) => `${c}/${n}`)),
+    ...['gestion', 'caja', 'catalogo', 'telefono'].flatMap((c) => readdirSync(join(RAIZ, c)).filter((n) => n.endsWith('.html')).map((n) => `${c}/${n}`)),
   ];
   return [...js, ...html];
 }

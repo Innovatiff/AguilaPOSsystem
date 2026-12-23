@@ -20,7 +20,8 @@
 
 # Sin redirecciones SPA: cada pantalla es su propio .html (no hay rutas
 # del lado del cliente). El back office vive en la raíz y en /gestion/; la
-# caja registradora, en /caja/ (misma raíz, mismo service worker).
+# caja registradora, en /caja/; la app de teléfono de la administración, en
+# /telefono/ (misma raíz, mismo service worker).
 
 # ---------------------------------------------------------------------
 # Caché
@@ -73,6 +74,21 @@
 
 [[headers]]
   for = "/catalogo/*.webmanifest"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/telefono/"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/telefono/*.html"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/telefono/*.webmanifest"
   [headers.values]
     Cache-Control = "no-cache"
 
