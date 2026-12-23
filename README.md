@@ -992,6 +992,15 @@ it, e.g. `{ apiKey: "…", authDomain: "…", projectId: "aguilapos", … }`.
 `NPM_FLAGS = "--version"` in `netlify.toml` stops Netlify from installing the
 dev dependencies on every deploy.
 
+**When to push.** A push is a deploy to a store that is selling. The owner's
+rule (23 December 2026): never during store hours unless they say so for that
+push; **always at 10 pm or at 7 am, store time** (`America/Toronto`). Work
+finished at any other hour is committed and waits for the next of those two
+times. Before it goes out the whole suite has to pass, and the owner is told
+what the staff will see differently and whether `firestore.rules` changed
+(they publish the rules by hand). To go back: Netlify → Deploys → the previous
+deploy → *Publish deploy*.
+
 ## Product screen (step 3)
 
 `productos.html` keeps the search box focused: the USB scanner types the UPC
