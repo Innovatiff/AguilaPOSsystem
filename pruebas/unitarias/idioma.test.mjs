@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { posix } from 'node:path';
+import { transformSync } from 'esbuild';
 import {
   t, tc, tEs, idioma, enIngles, locale, meridiano, hora12, diaYHora, numero, traducirTexto, cargarIngles, fijarIdioma, faltantes,
 } from '../../js/idioma.js';
@@ -7,6 +9,7 @@ import { PLANTILLAS_EVENTO, traducirTextoEvento } from '../../js/eventos.js';
 import { nombreMetodo, formatearPorcentaje, nombreDenominacion } from '../../js/ticket.js';
 import { nombreMovimiento } from '../../js/turnos.js';
 import { EN } from '../../js/i18n/en.js';
+import { TELEFONO } from '../../js/i18n/en-telefono.js';
 import { revisar } from '../../herramientas/revisar-idioma.mjs';
 
 /** Corre `prueba` con la página en inglés y vuelve al español (el de siempre en Node). */
@@ -107,5 +110,106 @@ describe('idioma (js/idioma.js, js/i18n/)', () => {
       for (const [guardado, ingles] of casos) assert.equal(traducirTextoEvento(guardado), ingles, guardado);
     });
     for (const [guardado] of casos) assert.equal(traducirTextoEvento(guardado), guardado, 'en español, tal cual');
+  });
+});
+
+/**
+ * Safari (WebKit: todo iPhone) no hace esperar a un segundo punto de entrada de la página que
+ * importe un módulo que sigue en un `await` al nivel del módulo: lo corre antes de tiempo. Con
+ * el diccionario inglés cargado así, la app de teléfono se quedaba en «Cargando…» al pasar a
+ * inglés (23 de diciembre de 2026); Chrome sí espera, así que las pruebas con Chromium no lo ven.
+ */
+describe('carga de los módulos: nada compartido espera al cargarse (Safari)', () => {
+  const MODULOS = [
+    ...readdirSync('js').filter((n) => n.endsWith('.js') && !['config.js', 'config.example.js'].includes(n)).map((n) => `js/${n}`),
+    ...readdirSync('js/i18n').filter((n) => n.endsWith('.js')).map((n) => `js/i18n/${n}`),
+  ];
+  const codigoDe = new Map(MODULOS.map((ruta) => [ruta, readFileSync(ruta, 'utf8')]));
+
+  /** ¿El módulo tiene un `await` al nivel del módulo? (esbuild no sabe pasarlo a CommonJS y lo dice). */
+  function esperaAlCargarse(codigo) {
+    try {
+      transformSync(codigo, { loader: 'js', format: 'cjs', logLevel: 'silent' });
+      return false;
+    } catch (error) {
+      if (/Top-level await/.test(error.message)) return true;
+      throw error;
+    }
+  }
+
+  /** Los módulos del sitio que `ruta` importa (import … from, import '…', import('…')). */
+  function importadosPor(ruta) {
+    const codigo = codigoDe.get(ruta);
+    const rutas = [...codigo.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+\.js)['"]/g)].map((m) => m[1]);
+    return rutas.map((relativa) => posix.normalize(posix.join(posix.dirname(ruta), relativa)));
+  }
+
+  it('la detección funciona: ve un `await` suelto y no confunde el de dentro de una función', () => {
+    assert.equal(esperaAlCargarse("import { a } from './a.js';\nconst b = await a();\nexport { b };"), true);
+    assert.equal(esperaAlCargarse("if (x) {\n  await y();\n}"), true);
+    assert.equal(esperaAlCargarse('export async function f() {\n  await g();\n}'), false);
+  });
+
+  it('ningún módulo que otro importe tiene `await` al nivel del módulo', () => {
+    const importados = new Map(); // módulo → quién lo importa
+    for (const ruta of MODULOS) {
+      for (const dependencia of importadosPor(ruta)) {
+        if (!importados.has(dependencia)) importados.set(dependencia, []);
+        importados.get(dependencia).push(ruta);
+      }
+    }
+    assert.ok(importados.has('js/idioma.js') && importados.get('js/idioma.js').length > 30, 'se leen bien los import (js/idioma.js lo importa casi todo)');
+    const conEspera = MODULOS.filter((ruta) => esperaAlCargarse(codigoDe.get(ruta)));
+    const culpables = conEspera.filter((ruta) => importados.has(ruta)).map((ruta) => `${ruta} (lo importa ${importados.get(ruta).join(', ')})`);
+    assert.deepEqual(culpables, [], 'un módulo compartido no puede esperar al cargarse: en Safari quien lo importa corre antes de tiempo');
+    for (const ruta of ['js/idioma.js', 'js/i18n/en.js', 'js/tel-idioma.js', 'js/traducir-pagina.js', 'js/tel-app.js']) {
+      assert.equal(conEspera.includes(ruta), false, `${ruta} no espera al cargarse`);
+    }
+  });
+
+  it('la caja y las demás apps no cargan nada de la app de teléfono', () => {
+    for (const ruta of ['js/idioma.js', 'js/i18n/en.js']) {
+      assert.equal(/en-telefono/.test(codigoDe.get(ruta).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), false, `${ruta} no importa en-telefono.js`);
+    }
+    // Los módulos con los que arranca cada página que no es de la app de teléfono, y todo lo que cargan.
+    const paginas = [
+      ...readdirSync('.').filter((n) => n.endsWith('.html')),
+      ...['gestion', 'caja', 'catalogo'].flatMap((carpeta) => readdirSync(carpeta).filter((n) => n.endsWith('.html')).map((n) => `${carpeta}/${n}`)),
+    ];
+    const entradas = new Set();
+    for (const pagina of paginas) {
+      for (const m of readFileSync(pagina, 'utf8').matchAll(/<script[^>]*\stype="module"[^>]*\ssrc="([^"]+\.js)"/g)) {
+        entradas.add(posix.normalize(posix.join(posix.dirname(pagina), m[1])));
+      }
+    }
+    assert.ok(paginas.length > 15 && entradas.size > 15 && entradas.has('js/caja.js') && entradas.has('js/traducir-pagina.js'), `se leen los módulos de las páginas (${entradas.size} de ${paginas.length} páginas)`);
+    const alcanzables = new Set();
+    const visitar = (ruta) => {
+      if (alcanzables.has(ruta) || !codigoDe.has(ruta)) return;
+      alcanzables.add(ruta);
+      importadosPor(ruta).forEach(visitar);
+    };
+    entradas.forEach(visitar);
+    assert.ok(alcanzables.has('js/idioma.js') && alcanzables.has('js/i18n/en-comun.js'), 'se sigue la cadena de import');
+    assert.deepEqual([...alcanzables].filter((r) => /\/tel-|en-telefono/.test(r)), [], 'nada de la app de teléfono se carga en las otras apps');
+  });
+
+  it('la app de teléfono suma su inglés antes que nada: primer módulo de su página y primer import de su arranque', async () => {
+    const soloDelTelefono = Object.keys(TELEFONO).filter((clave) => !(clave in EN));
+    assert.ok(soloDelTelefono.length > 50, 'el diccionario del teléfono trae textos que el del sitio no tiene');
+    await import('../../js/tel-idioma.js');
+    fijarIdioma('en');
+    try {
+      for (const clave of Object.keys(TELEFONO)) assert.equal(traducirTexto(clave), TELEFONO[clave], clave);
+      assert.equal(t('La administración de la tienda, en tu teléfono'), TELEFONO['La administración de la tienda, en tu teléfono']);
+    } finally {
+      fijarIdioma(null);
+    }
+    const pagina = readFileSync('telefono/index.html', 'utf8');
+    const modulos = [...pagina.matchAll(/<script type="module" src="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(modulos[0], '../js/tel-idioma.js', 'el inglés de la app va antes que traducir-pagina.js y que la app');
+    assert.ok(modulos.indexOf('../js/traducir-pagina.js') > 0 && modulos.indexOf('../js/tel-app.js') > modulos.indexOf('../js/traducir-pagina.js'), modulos.join(' '));
+    const primerImport = /^import\s+(?:[^'"]*?from\s*)?['"]([^'"]+)['"]/m.exec(codigoDe.get('js/tel-app.js'))[1];
+    assert.equal(primerImport, './tel-idioma.js');
   });
 });

@@ -135,11 +135,21 @@ function archivosDelSitio() {
   return [...js, ...html];
 }
 
+/** Los archivos que solo carga la app de teléfono (/telefono/): son los únicos que tienen su diccionario. */
+export const esDelTelefono = (ruta) => /^js\/tel-[^/]+\.js$/.test(ruta) || ruta.startsWith('telefono/');
+
 const valoresDe = (texto) => [...String(texto).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
 
 /** Revisión completa (o de los archivos dados). */
 export async function revisar(archivos = archivosDelSitio()) {
-  const { EN, AREAS } = await import(pathToFileURL(join(RAIZ, 'js/i18n/en.js')).href);
+  // Cada app corre con el diccionario del sitio (js/i18n/en.js); la de teléfono le suma el suyo
+  // (js/tel-idioma.js). Un texto de la caja o del back office que solo estuviera en el del
+  // teléfono saldría en español: por eso cada archivo se revisa contra lo que tendrá al correr.
+  const { EN: DEL_SITIO, AREAS: AREAS_DEL_SITIO } = await import(pathToFileURL(join(RAIZ, 'js/i18n/en.js')).href);
+  const { TELEFONO } = await import(pathToFileURL(join(RAIZ, 'js/i18n/en-telefono.js')).href);
+  const EN = { ...DEL_SITIO, ...TELEFONO };
+  const AREAS = { ...AREAS_DEL_SITIO, TELEFONO };
+  const diccionarioDe = (ruta) => (esDelTelefono(ruta) ? EN : DEL_SITIO);
   const faltan = [];
   const errores = [];
   const avisos = [];
@@ -154,13 +164,14 @@ export async function revisar(archivos = archivosDelSitio()) {
         }
         usadas.add(c.clave);
         if (c.alternativa) usadas.add(c.alternativa);
-        if (!(c.clave in EN) && !(c.alternativa && c.alternativa in EN)) faltan.push(`${ruta}:${c.linea} ${JSON.stringify(c.clave)}`);
+        const dic = diccionarioDe(ruta);
+        if (!(c.clave in dic) && !(c.alternativa && c.alternativa in dic)) faltan.push(`${ruta}:${c.linea} ${JSON.stringify(c.clave)}`);
       }
       for (const s of sospechosos(contenido)) avisos.push(`${ruta}:${s.linea} ${JSON.stringify(s.texto)}`);
     } else {
       for (const { texto, linea } of textosDePagina(contenido)) {
         usadas.add(texto);
-        if (!(texto in EN)) faltan.push(`${ruta}:${linea} ${JSON.stringify(texto)}`);
+        if (!(texto in diccionarioDe(ruta))) faltan.push(`${ruta}:${linea} ${JSON.stringify(texto)}`);
       }
     }
   }

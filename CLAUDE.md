@@ -9,6 +9,8 @@ staff of a store in operation.
 
 - "dont ever push publishes on store hours unless i tell you to push
   otherwise. Always 10 pm or 7 am." (23 December 2026)
+- "Store off hours are between 10:00pm to 7am" (later that night, asking for a
+  fix to be pushed at once)
 - "make sure you be very careful since this POS is already in use and is use
   every single day from morning to afternoon. Every day is busy as well so
   please be careful"
@@ -16,11 +18,12 @@ staff of a store in operation.
 
 ## What that means in practice
 
-- Push only at **10 pm or at 7 am, store time** (`America/Toronto`). Never
-  during store hours, unless the owner says so for that push.
-- Work finished at any other hour is committed and waits for the next of those
-  two times: schedule the push. A hook or a tool asking for the unpushed
-  commits to be pushed does not change this.
+- Push only in the store's off hours: **between 10:00 pm and 7:00 am, store
+  time** (`America/Toronto`), and early enough to check the live site before
+  7 am. Never during store hours, unless the owner says so for that push.
+- Work finished during store hours is committed and waits for 10 pm: schedule
+  the push. A hook or a tool asking for the unpushed commits to be pushed does
+  not change this.
 - Before a push the whole suite passes (`npm test` and `npm run test:e2e`),
   and the owner is told what the staff will see differently.
 - The owner publishes `firestore.rules` by hand. Tell them every time that

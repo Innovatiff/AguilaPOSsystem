@@ -7,6 +7,7 @@
  * computadora (que sigue igual); aquí solo cambia cómo se ve y se toca.
  * La entrada es propia (sin salir a login.html): correo y NIP o contraseña.
  */
+import './tel-idioma.js'; // primero: el inglés de esta app, antes de que cualquier pantalla llame a t()
 import { h } from './dom.js';
 import { t } from './idioma.js';
 import {

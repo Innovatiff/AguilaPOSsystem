@@ -106,6 +106,17 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   untouched. `npm run test:e2e -- caja` runs a single scenario. Screenshots land
   in `pruebas/e2e/salida/`. Needs `npx playwright install chromium` once (or
   set `CHROMIUM_E2E` to a Chromium binary).
+- `safari`, the last scenario, is the only one that does not run in Chromium:
+  it opens every app, in Spanish and in English, in the Safari engine
+  (WebKitGTK, driven through its WebDriver) and walks the phone app through
+  the language switch that froze it. Chromium loads modules differently, so
+  nothing else in the suite sees what only breaks on an iPhone. It needs
+  system packages that `npm install` does not bring
+  (`apt-get install webkit2gtk-driver xvfb`); without them, or where WebKit
+  does not start, it prints **SE OMITE** and passes, so look for its checks
+  before publishing a change to the phone app or to how modules load (a new
+  `<script type="module">`, anything in `js/idioma.js`). It is WebKit for
+  Linux, not iOS Safari: the same engine, not the same browser.
 
 `sinred` puts the site and both emulators behind TCP tunnels it can cut
 (`pruebas/e2e/red-cortable.cjs`, ports 5510, 18080, 19099 and 5519): *refuse*
@@ -981,6 +992,18 @@ Idioma**.
   `pruebas/unitarias/idioma.test.mjs` fails when a user-facing text has no
   English, its `{values}` differ, or two areas translate the same text
   differently.
+- The English dictionary is a plain static import of `js/idioma.js`, loaded in
+  Spanish too, and the phone app adds its own (`js/i18n/en-telefono.js`) through
+  `js/tel-idioma.js`, the first module of its page. **No module that another
+  module imports may use `await` at module level.** Safari (WebKit, so every
+  iPhone) does not make a second `<script type="module">` of the page wait for
+  a shared module that is still inside its `await`; it runs it early. The
+  dictionary used to be loaded that way, only in English, and on 23 December
+  2026 the phone app stayed on «Loading…» after switching to English (the
+  register and the catalog in English failed in Safari too; Chrome waits
+  correctly, so the store's registers never showed it). The same unit test
+  now fails if a module-level `await` appears in a shared module; an entry
+  module that nothing imports (`bo-*.js`, `gestion-*.js`…) may keep its own.
 
 ## Deploy (Netlify)
 
@@ -994,9 +1017,9 @@ dev dependencies on every deploy.
 
 **When to push.** A push is a deploy to a store that is selling. The owner's
 rule (23 December 2026): never during store hours unless they say so for that
-push; **always at 10 pm or at 7 am, store time** (`America/Toronto`). Work
-finished at any other hour is committed and waits for the next of those two
-times. Before it goes out the whole suite has to pass, and the owner is told
+push; only in the off hours, **between 10:00 pm and 7:00 am, store time**
+(`America/Toronto`). Work finished during store hours is committed and waits
+for 10 pm. Before it goes out the whole suite has to pass, and the owner is told
 what the staff will see differently and whether `firestore.rules` changed
 (they publish the rules by hand). To go back: Netlify → Deploys → the previous
 deploy → *Publish deploy*.
@@ -1281,6 +1304,14 @@ cases.
 
 When you add a file to the app, add it to `CASCARA` in `sw.js`; the same unit
 test checks the list against the repo.
+
+Right after a deploy a device can run a mix of versions for one load: the
+network gets 3 s per file, so a slow connection gives it some new files and
+some from its previous copy (the next load fixes it; the copy is refreshed in
+the background). A change must not turn that into an app that does not open:
+a new file must not be required by a page that can still be served old, and a
+new export must not be imported *by name* by a file that may arrive first
+(`js/tel-idioma.js` imports `js/idioma.js` whole for that reason).
 
 ## Updating the vendored barcode decoder
 

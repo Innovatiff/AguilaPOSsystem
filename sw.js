@@ -172,6 +172,7 @@ const CASCARA = [
   'js/tel-calculos.js',
   'js/tel-datos.js',
   'js/tel-hoy.js',
+  'js/tel-idioma.js',
   'js/tel-mas.js',
   'js/tel-movimientos.js',
   'js/tel-piezas.js',

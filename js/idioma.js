@@ -15,11 +15,31 @@
  *
  * Módulo sin DOM: funciona en el navegador y en Node (pruebas).
  */
+import { EN } from './i18n/en.js';
+
 export const IDIOMAS = Object.freeze(['es', 'en']);
 export const CLAVE_IDIOMA = 'aguila.idioma';
 
 let fijo = null; // pruebas: idioma fijado en memoria
-let diccionario = null; // inglés, cargado solo si hace falta
+
+/**
+ * El diccionario inglés. Se importa siempre, también con la página en español (son unos
+ * archivos pequeños que ya están en la copia para trabajar sin internet): así ningún módulo
+ * tiene que esperar nada mientras se carga.
+ *
+ * Antes se pedía solo en inglés, con un `await` al nivel de este módulo. Safari (WebKit, o sea
+ * todo iPhone) no hace esperar a un segundo punto de entrada de la página que importe un módulo
+ * que sigue en su `await`: las pantallas llamaban a t() antes de tiempo, fallaban y la app se
+ * quedaba en «Cargando…» (la app de teléfono en inglés, 23 de diciembre de 2026; en Chrome no
+ * pasa). Por eso aquí no hay `await` al nivel del módulo, y pruebas/unitarias/idioma.test.mjs no
+ * deja que vuelva a ningún módulo que otro importe.
+ */
+const diccionario = Object.assign(Object.create(null), EN);
+
+/** Suma al diccionario las traducciones propias de una app (la del teléfono: js/tel-idioma.js). */
+export function agregarDiccionario(extra) {
+  Object.assign(diccionario, extra);
+}
 
 function guardado() {
   try {
@@ -57,18 +77,15 @@ export function guardarIdioma(valor) {
   fijo = valor;
 }
 
-/** Carga el diccionario inglés (una vez). */
+/** El diccionario inglés (ya viene cargado; se conserva para quien la llamaba antes de usar el inglés). */
 export async function cargarIngles() {
-  diccionario ??= (await import('./i18n/en.js')).EN;
   return diccionario;
 }
 
-/** Pruebas: fija el idioma (y, para inglés, carga antes el diccionario con cargarIngles()). */
+/** Pruebas: fija el idioma. */
 export function fijarIdioma(valor) {
   fijo = valor ?? null;
 }
-
-if (idioma() === 'en') await cargarIngles();
 
 /** Claves que se pidieron en inglés y no tienen traducción (para las pruebas). */
 export const faltantes = new Set();
@@ -79,7 +96,6 @@ function interpolar(plantilla, valores) {
 }
 
 function buscar(clave) {
-  if (!diccionario) return undefined;
   return Object.prototype.hasOwnProperty.call(diccionario, clave) ? diccionario[clave] : undefined;
 }
 
