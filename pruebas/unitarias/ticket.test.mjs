@@ -6,7 +6,9 @@ import {
   folioVenta, digitosFolio, folioDesdeTexto, claveDia, interpretarCodigoBalanza, TASA_HST_BP, CAMPOS_VENTA,
   milesimasLbDesdeTexto, formatearLibras, gramosDesdeMilesimasLb, precioLbDesdeKg, precioPorLibra,
   lineaEnLibras, pesoDeLinea, textoPesoDeLinea, porUnidadDePeso,
+  TIPOS_AUTORIZACION, tipoAutorizacionAdmin, tipoAutorizacionCruzada, autorizacionValePara,
 } from '../../js/ticket.js';
+import { readFileSync } from 'node:fs';
 
 const TAJIN = { id: 'p-tajin', upc: '633148100013', plu: null, nombre: 'Clasico', marca: 'Tajin', presentacion: '142g', precioCentavos: 499, unidadVenta: 'pieza', precioPorKgCentavos: null, claseFiscal: 'gravado' };
 const AGUACATE = { id: 'p-aguacate', upc: null, plu: '4225', nombre: 'Aguacate', marca: null, presentacion: '', precioCentavos: 100, unidadVenta: 'peso', precioPorLbCentavos: 549, precioPorKgCentavos: null, claseFiscal: 'tasaCero' };
@@ -336,6 +338,90 @@ describe('documento de venta', () => {
     const v2 = vender(t2, [registrarPago(t2.totalCentavos, [], { metodo: 'debito' }).pago]);
     assert.equal(v2.lineas[0].pesoManual, true);
     assert.deepEqual(validarVenta(v2), []);
+  });
+});
+
+describe('quién autoriza qué (verificación cruzada)', () => {
+  it('otra cajera autoriza un descuento o una devolución; lo demás, solo un administrador', () => {
+    assert.equal(tipoAutorizacionCruzada('descuento'), 'descuento-cruzado');
+    assert.equal(tipoAutorizacionCruzada('devolucion'), 'devolucion-cruzada');
+    assert.equal(tipoAutorizacionCruzada('precio'), null);
+    assert.equal(tipoAutorizacionCruzada('venta-libre'), null);
+    assert.equal(tipoAutorizacionCruzada('otra-cosa'), null);
+    assert.equal(tipoAutorizacionCruzada(undefined), null);
+    // no se cuelan las propiedades de todo objeto
+    assert.equal(tipoAutorizacionCruzada('constructor'), null);
+    assert.equal(tipoAutorizacionCruzada('toString'), null);
+    assert.equal(tipoAutorizacionAdmin(false), 'modificacion');
+    assert.equal(tipoAutorizacionAdmin(true), 'devolucion');
+    assert.deepEqual([...TIPOS_AUTORIZACION].sort(), ['descuento-cruzado', 'devolucion', 'devolucion-cruzada', 'modificacion']);
+  });
+
+  it('al guardar: la cruzada vale para una venta con descuento o una devolución, mientras no lleven cambios de precio', () => {
+    const conDescuento = calcularTicket([lineaDeProducto(TAJIN, { cantidad: 2 })], { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } });
+    const venta = vender(conDescuento, [registrarPago(conDescuento.totalCentavos, [], { metodo: 'debito' }).pago]);
+    assert.ok(requiereAutorizacion(venta));
+    assert.equal(venta.cambiosPrecio, 0);
+    assert.equal(autorizacionValePara(venta, 'modificacion'), true);
+    assert.equal(autorizacionValePara(venta, 'descuento-cruzado'), true);
+    assert.equal(autorizacionValePara(venta, 'devolucion'), false);
+    assert.equal(autorizacionValePara(venta, 'devolucion-cruzada'), false);
+    assert.equal(autorizacionValePara(venta, null), false);
+
+    const cambiada = { ...lineaDeProducto(TAJIN), precioUnitarioCentavos: 399, precioOriginalCentavos: 499 };
+    const conPrecio = calcularTicket([cambiada]);
+    const ventaPrecio = vender(conPrecio, [registrarPago(conPrecio.totalCentavos, [], { metodo: 'debito' }).pago]);
+    assert.equal(ventaPrecio.cambiosPrecio, 1);
+    assert.equal(autorizacionValePara(ventaPrecio, 'modificacion'), true);
+    assert.equal(autorizacionValePara(ventaPrecio, 'descuento-cruzado'), false);
+
+    const regreso = calcularTicket([lineaDeProducto(TAJIN, { cantidad: -1 })]);
+    const devolucion = vender(regreso, [registrarPago(regreso.totalCentavos, [], { metodo: 'debito' }).pago], { tipo: 'devolucion' });
+    assert.equal(autorizacionValePara(devolucion, 'devolucion'), true);
+    assert.equal(autorizacionValePara(devolucion, 'devolucion-cruzada'), true);
+    assert.equal(autorizacionValePara(devolucion, 'modificacion'), false);
+    assert.equal(autorizacionValePara(devolucion, 'descuento-cruzado'), false);
+
+    const regresoCambiado = calcularTicket([{ ...lineaDeProducto(TAJIN, { cantidad: -1 }), precioUnitarioCentavos: 399, precioOriginalCentavos: 499 }]);
+    const devolucionPrecio = vender(regresoCambiado, [registrarPago(regresoCambiado.totalCentavos, [], { metodo: 'debito' }).pago], { tipo: 'devolucion' });
+    assert.equal(devolucionPrecio.cambiosPrecio, 1);
+    assert.equal(autorizacionValePara(devolucionPrecio, 'devolucion'), true);
+    assert.equal(autorizacionValePara(devolucionPrecio, 'devolucion-cruzada'), false);
+  });
+
+  it('firestore.rules y la caja hablan de los mismos tipos', () => {
+    const reglas = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+    for (const tipo of TIPOS_AUTORIZACION) assert.ok(reglas.includes(`'${tipo}'`), `firestore.rules no menciona '${tipo}'`);
+    // crearAutorizacion: los de un admin por un lado, los cruzados por otro, y nada más
+    assert.match(reglas, /d\.tipo in \['modificacion', 'devolucion'\]/);
+    assert.match(reglas, /d\.tipo in \['descuento-cruzado', 'devolucion-cruzada'\] && d\.cajero != yo/);
+    const caja = readFileSync(new URL('../../js/caja.js', import.meta.url), 'utf8');
+    // al guardar, la caja manda la autorización del ticket si es de la clase de la venta
+    assert.match(caja, /\['devolucion', 'devolucion-cruzada'\] : \['modificacion', 'descuento-cruzado'\]/);
+  });
+
+  it('la caja mira antes de cobrar que la autorización del ticket valga para lo que lleva', () => {
+    const caja = readFileSync(new URL('../../js/caja.js', import.meta.url), 'utf8');
+    const cobrar = caja.slice(caja.indexOf('async function cobrarTicket()'), caja.indexOf('async function finalizarVenta('));
+    const comprobacion = cobrar.indexOf('asegurarTicketAutorizado(calculo)');
+    assert.ok(comprobacion > 0, 'cobrarTicket ya no comprueba la autorización');
+    assert.ok(comprobacion < cobrar.indexOf('await cobrar({'), 'la comprobación va antes de abrir el cobro');
+  });
+
+  it('la caja no importa por nombre lo nuevo de ticket.js: recién publicada puede cargarse con el ticket.js anterior', () => {
+    const caja = readFileSync(new URL('../../js/caja.js', import.meta.url), 'utf8');
+    const porNombre = [...caja.matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/ticket\.js'/g)].flatMap((m) => m[1].split(',').map((n) => n.trim()).filter(Boolean));
+    assert.ok(porNombre.includes('armarVenta') && porNombre.length > 10, 'no se encontró el import por nombre de ticket.js');
+    for (const nuevo of ['TIPOS_AUTORIZACION', 'tipoAutorizacionAdmin', 'tipoAutorizacionCruzada', 'autorizacionValePara']) {
+      assert.ok(!porNombre.includes(nuevo), `caja.js importa ${nuevo} por nombre`);
+    }
+    assert.match(caja, /import \* as moduloTicket from '\.\/ticket\.js'/);
+    // cada uso tiene su respaldo para cuando ticket.js es el de antes: entonces solo autoriza un administrador
+    assert.match(caja, /moduloTicket\.tipoAutorizacionCruzada \?\? \(\(\) => null\)/);
+    assert.match(caja, /moduloTicket\.autorizacionValePara \?\? /);
+    for (const uso of caja.matchAll(/moduloTicket\.(\w+)/g)) {
+      assert.ok(['tipoAutorizacionCruzada', 'autorizacionValePara', 'requiereAutorizacion'].includes(uso[1]), `moduloTicket.${uso[1]} sin respaldo`);
+    }
   });
 });
 

@@ -402,7 +402,7 @@ export function vistaVentas() {
         const controles = {
           estado: selector([['', t('Todos')], ['completada', t('Completada')], ['devuelta', t('Devuelta')], ['devolucion', t('Devolución')], ['anulada', t('Anulada')]], f.estado, { 'data-filtro': 'estado' }),
           marca: selector([['', t('Cualquiera')], ['descuento', t('Con descuento')], ['precio', t('Con cambio de precio')], ['anuladas', t('Con artículos anulados')],
-            ['autorizada', t('Autorizada por un admin')], ['libre', t('Con venta libre (sin código)')], ['sin-recibo', t('Devolución sin recibo')], ['ninguna', t('Sin marcas')]], f.marca, { 'data-filtro': 'marca' }),
+            ['autorizada', t('Con autorización')], ['libre', t('Con venta libre (sin código)')], ['sin-recibo', t('Devolución sin recibo')], ['ninguna', t('Sin marcas')]], f.marca, { 'data-filtro': 'marca' }),
           pago: selector([['', t('Cualquiera')], ...METODOS_PAGO.map((m) => [m, nombreMetodo(m)])], f.pago, { 'data-filtro': 'pago' }),
           caja: selector([['', t('Todas')], ...cajas], cajas.some(([id]) => id === f.caja) ? f.caja : '', { 'data-filtro': 'caja' }),
           cajero: selector([['', t('Todos')], ...personas], personas.some(([id]) => id === f.cajero) ? f.cajero : '', { 'data-filtro': 'cajero' }),

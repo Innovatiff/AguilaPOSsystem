@@ -3,7 +3,7 @@
  * su correo; la caja guarda la clave para entrar solo con el NIP), abrir turno
  * SOLO con el NIP y fondo, vender (escáner, PLU por peso, multiplicador, búsqueda por
  * nombre, venta libre por departamento), cobrar con cambio, descuento con
- * autorización de un administrador, devolución, ticket en espera, retiro de
+ * autorización (aquí, de un administrador), devolución, ticket en espera, retiro de
  * efectivo, bloqueo y cierre de turno con conteo y corte Z.
  */
 const c = require('./comun.cjs');
@@ -355,7 +355,7 @@ const totalTicket = (page) => page.textContent('#tot-total');
     lineaAguacate?.pesoMilesimasLb === 1250 && lineaAguacate.pesoManual === true && lineaAguacate.pesoGramos === null && lineaAguacate.importeCentavos === 686
     && /1\.250 lb × 5\.49\/lb[\s\S]*PESO MANUAL/.test(reciboVenta1), JSON.stringify(lineaAguacate ?? null));
 
-  // ---- 4) descuento con autorización de un administrador
+  // ---- 4) descuento con autorización: aquí la da una administradora (la de otra cajera, en cruzada.cjs)
   await escribirEnCaja(page, '633148100013');
   await page.waitForSelector('#ticket-cobrado', { state: 'hidden' });
   await page.click('#ticket-lineas .linea');
@@ -363,12 +363,13 @@ const totalTicket = (page) => page.textContent('#tot-total');
   await page.waitForSelector('dialog[open] .opciones');
   await abierto(page).locator('.rapidos button', { hasText: '10 %' }).click();
   await page.waitForSelector('dialog[open] #aut-nip');
-  v.ok('el descuento pide la autorización de un administrador, solo con su NIP', /Autorización/.test(await abierto(page).textContent('h2')) && (await abierto(page).locator('input').count()) === 1);
+  v.ok('el descuento pide la autorización de otro colaborador o de un administrador, solo con su NIP',
+    /Autorizar descuento/.test(await abierto(page).textContent('h2')) && (await abierto(page).locator('input').count()) === 1 && /Otro colaborador o un administrador/.test(await abierto(page).textContent('.dlg__nota')));
   await page.screenshot({ path: `${c.SALIDA}/caja-autorizacion.png` });
   await page.fill('#aut-nip', c.EMPLEADA.nip);
   await pulsarEnDialogo(page, 'Autorizar');
-  await page.waitForFunction(() => /no es administradora/.test(document.querySelector('dialog[open] .mensaje-pos')?.textContent ?? ''), null, { timeout: 15000 });
-  v.ok('una empleada no puede autorizar', true);
+  await page.waitForFunction(() => /Ese NIP es de quien atiende esta caja/.test(document.querySelector('dialog[open] .mensaje-pos')?.textContent ?? ''), null, { timeout: 15000 });
+  v.ok('la cajera no puede autorizar su propio descuento', true);
   await page.fill('#aut-nip', JEFA.nip);
   await pulsarEnDialogo(page, 'Autorizar');
   await esperarSinDialogo(page);

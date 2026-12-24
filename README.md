@@ -11,7 +11,7 @@ Five apps share the site, the data and the service worker:
 | app | where | who | what |
 |---|---|---|---|
 | **Back office** | site root (`index.html`, `movimientos.html`, `transacciones.html`, `turnos.html`, `reportes.html`, catalog pages, `solicitudes.html`, `inventario.html`, `gestion/`) | **admins only** | today's sales live, **live register activity**, **transactions with receipts and audit history**, shifts with hours and cash over/short, reports, products and tags, **requests from the Catálogo app and the registers**, **inventory: what came in and how much, and how many there are in the store and in the warehouse (bodega)**, employees, registers, stores, POS settings |
-| **Caja** (register) | `caja/` | every active staff member | sell: scan, weigh, department keys, discounts and returns with admin approval, cash/debit/credit, receipts; each cashier opens and closes **their own shift with only their 6-digit PIN**, and the close prints their Z report with what they sold and their hours. **Customer display** on a second screen or a tablet: `caja/cliente.html` |
+| **Caja** (register) | `caja/` | every active staff member | sell: scan, weigh, department keys, discounts and returns approved by a second person (another staff member or an admin), cash/debit/credit, receipts; each cashier opens and closes **their own shift with only their 6-digit PIN**, and the close prints their Z report with what they sold and their hours. **Customer display** on a second screen or a tablet: `caja/cliente.html` |
 | **Catálogo** | `catalogo/` | staff an admin allowed (**Empleados → Puede usar la app Catálogo**) | search and scan products, edit their data (**never the price, unit or tax class**), print shelf tags, **receive deliveries** (what came in, how many), and **request** new products (without price) and removals, which an admin resolves in the back office. No way into the back office |
 | **Consulta de precios** | `caja/consulta.html` | every active staff member | price check on a phone (camera) or a PC (USB scanner) |
 | **Teléfono** | `telefono/` | **admins only** | the back office as a phone app: today's sales live, tickets, shifts (with admin close), prices and new products with the camera, requests, live activity and reports; see [Teléfono](#teléfono-the-back-office-as-a-phone-app-telefono) |
@@ -78,7 +78,13 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   the figures of the phone app…).
 - `npm run test:e2e` runs the browser scenarios in `pruebas/e2e/` against the
   Auth and Firestore emulators: `caja` (assign a computer, open a shift, sell,
-  approvals, return, cash drop, lock, close with Z), `backoffice` (dashboard,
+  approvals, return, cash drop, lock, close with Z), `cruzada` (cross-team
+  approval on two registers at once: a cashier's own PIN is refused, the
+  cashier of the other register approves a discount and a return, a second
+  discount asks again, a price change or an open-price amount over the limit
+  still asks for an admin, a ticket whose approval does not fit is stopped
+  before the payment, each sale is stored with who approved it and the rules
+  accept it), `backoffice` (dashboard,
   journal, shifts, reports, registers, settings), `idioma` (the whole register
   in English: receipts, X and Z reports, switching language mid-sale, the
   customer display following the register, live activity read in English),
@@ -151,7 +157,8 @@ PIN as its password.
   PIN. The register key lives in `secretos/caja` (only admins read it) and is
   saved on each register when an admin sets it up; without it nobody can turn a
   PIN into a lookup, so the index cannot be probed from outside a register.
-  Admin approvals at the register are the admin's PIN too.
+  Approvals at the register are the approver's PIN too (an admin's, or
+  another staff member's for a discount or a return).
 - **Price check, Catálogo and back office: email + PIN.** `correos/<email>` =
   `{ codigo }` (one public document, no listing) tells which account the email
   belongs to. Admins with an email + password account keep using their password
@@ -487,12 +494,25 @@ Designed for a 1024 × 768 touch screen and up, with keyboard and USB scanner.
    (there is no change or cashback to record): the register says so instead of
    cutting the amount. The receipt prints by itself. Once the server has the ticket, what was sold comes out of the
    store's stock (Inventario), for products that have stock there.
-3. **Needs an admin**: discounts (line or ticket), price changes, returns, and
-   open-price sales above the limit (per line: `3×` a $150 item counts as $450).
-   An admin types their own PIN on
-   the register (a separate session; the cashier stays signed in). One approval
-   covers the ticket; voiding every line ends it, so the next customer needs a
-   new one. Admins selling at the register need no approval.
+3. **Needs a second person** (cross-team approval): a **discount** (line or
+   ticket) or a **return** is approved by *another* staff member or by an
+   admin, who types their own PIN on that register (a separate session; the
+   cashier stays signed in, and so does the approver on their own register).
+   Nobody approves their own: the PIN of the cashier of that shift is refused,
+   and the rules refuse it too. Any active staff member can approve, whether
+   or not they have a shift open. **Needs an admin**, as before: a **price
+   change** and an **open-price amount above the limit** (per line: `3×` a
+   $150 item counts as $450), also inside a return that a colleague approved.
+   An admin's approval covers everything on that ticket. A colleague's covers
+   what they approved: the return, or that one discount (another discount on
+   the same ticket, or changing it, asks for a PIN again), and a price change
+   or a large open-price amount then asks for an admin, whose approval takes
+   over. Voiding every line of a sale ends its approval, so the next customer
+   needs a new one. Before the payment opens the register checks that the
+   ticket's approval fits what the ticket carries, and asks for it if not, so
+   the server never refuses a sale that was already paid. Admins selling at
+   the register need no approval. The receipt, the transaction and the live
+   activity say who approved.
 4. **Returns** (F8): scan the original receipt (or type its number, or "Sin
    recibo"), get the approval, scan the items, refund in cash or to the card.
 5. **Other functions** (F9): reprint, tickets of the shift, open drawer, cash
@@ -549,7 +569,13 @@ round to 5 ¢ and the rounding is stored; a ticket is either a sale or a return
 (all negative); sales and cash movements are immutable; the rules check that
 the totals add up, that the payments cover the total, that the ticket belongs
 to the cashier's own shift, the server time of each ticket, and that discounts,
-price changes and returns carry an admin approval for that shift.
+price changes and returns carry an approval for that shift: an admin's, or
+another staff member's (never the cashier's own) for a discount or a return
+without price changes. An approval is a document in `autorizaciones/` written
+by the approver's own session: `tipo` is `modificacion` or `devolucion` for an
+admin's, `descuento-cruzado` or `devolucion-cruzada` for a colleague's
+(`js/ticket.js` has the table; `crearAutorizacion` and `autorizacionCoincide`
+in `firestore.rules` enforce it).
 
 **Receipt numbers** look like `261102-01-0042`: date, register number and the
 day's sequence on that register (kept on that computer). The receipt prints it with a Code 128 barcode,
@@ -563,7 +589,7 @@ while something is still unsent: after a close without internet it shows
 "Enviando…" on the start screen until everything reaches the server, then is
 ready for the next person. (Firestore keeps each person's queue apart: signing
 out would leave those tickets on that computer until the same person signed in
-there again, and the shift would still look open.) Opening a shift, admin
+there again, and the shift would still look open.) Opening a shift,
 approvals and signing in need the internet.
 
 ### Outages: minutes or hours without internet
@@ -628,8 +654,9 @@ wifi* (the browser knows, requests fail at once) and *wifi without internet*
   through the server: it stops updating until the internet is back.)
 
 Still needs the internet: signing in with the PIN and opening (or resuming
-from the start screen) a shift, admin approvals unless the cashier is an
-admin (discounts, price changes, returns, free sales over the limit), an
+from the start screen) a shift, approvals unless the cashier is an admin
+(discounts and returns, by a colleague or an admin; price changes and free
+sales over the limit, by an admin), an
 admin closing someone else's shift, assigning a computer to a register, and
 the customer display on a tablet. So during an outage **keep the open shift
 open**: a shift change or opening the store needs a connection for a minute

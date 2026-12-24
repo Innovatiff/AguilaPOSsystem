@@ -47,7 +47,10 @@ rules_version = '2';
 //    hace en un lote junto con la caja. Cada venta y cada movimiento de
 //    efectivo pertenece al turno de quien lo registra, y es inmutable.
 //    Descuentos, cambios de precio y devoluciones necesitan una autorización
-//    escrita por un admin (con su propia sesión) para ese turno.
+//    para ese turno, escrita por quien autoriza con su propia sesión: un
+//    admin (vale para todo) u otra persona del personal activo que no sea la
+//    cajera de ese turno (verificación cruzada: descuentos y devoluciones,
+//    nunca un cambio de precio).
 //  - accesos/{código} publica solo el número de versión de cuenta de un código
 //    (lo necesita la pantalla de entrada tras restablecer un NIP).
 // ---------------------------------------------------------------------
@@ -829,7 +832,9 @@ service cloud.firestore {
     // servidor y que la venta sea del turno de quien la registra. Cada línea
     // la valida la app (js/ticket.js, validarVenta) antes de guardar.
     // Descuentos, cambios de precio y devoluciones necesitan una autorización
-    // de un admin para ese turno (salvo que quien vende sea admin).
+    // para ese turno (salvo que quien vende sea admin): la de un admin vale
+    // para todo; la de otra cajera (verificación cruzada), para un descuento o
+    // una devolución sin cambios de precio.
     function camposVenta() {
       return ['folio', 'numero', 'dia', 'tipo',
               'turno', 'caja', 'cajaNombre', 'numeroCaja', 'tienda', 'tiendaNombre', 'cajero', 'cajeroNombre',
@@ -866,10 +871,13 @@ service cloud.firestore {
     }
     function autorizacionCoincide(d, yo) {
       let a = get(/databases/$(database)/documents/autorizaciones/$(d.autorizacion)).data;
+      let t = a.tipo;
       return a.cajero == yo
         && a.turno == d.turno
         && a.admin == d.autorizadoPor
-        && a.tipo == (d.tipo == 'devolucion' ? 'devolucion' : 'modificacion');
+        && (d.tipo == 'devolucion'
+          ? (t == 'devolucion' || (t == 'devolucion-cruzada' && d.cambiosPrecio == 0))
+          : (t == 'modificacion' || (t == 'descuento-cruzado' && d.cambiosPrecio == 0)));
     }
     function crearVenta(datos) {
       let d = datos;
@@ -929,9 +937,14 @@ service cloud.firestore {
     }
 
     // ----- autorizaciones ---------------------------------------------------
-    // Las escribe un admin desde la caja con su propio código y NIP (sesión
-    // aparte): autoriza descuentos y cambios de precio (modificacion) o una
-    // devolución para el turno abierto de una cajera.
+    // Las escribe quien autoriza, desde la caja, con su propio NIP (sesión
+    // aparte), para el turno abierto de una cajera.
+    // - Un admin: descuentos y cambios de precio (modificacion) o una
+    //   devolución (devolucion).
+    // - Verificación cruzada: cualquier otra persona del personal activo
+    //   autoriza un descuento (descuento-cruzado) o una devolución
+    //   (devolucion-cruzada) del turno de otra cajera. Nunca del suyo: nadie
+    //   autoriza lo suyo. Un cambio de precio sigue pidiendo a un admin.
     function camposAutorizacion() {
       return ['tipo', 'turno', 'caja', 'cajero', 'admin', 'fecha', 'detalle'];
     }
@@ -942,9 +955,10 @@ service cloud.firestore {
       let ficha = fichaDe(yo);
       let turno = get(rutaTurno(d.turno)).data;
       return vigente(ficha, email)
-        && ficha.rol == 'admin'
         && exactamente(d, camposAutorizacion())
-        && d.tipo in ['modificacion', 'devolucion']
+        && (ficha.rol == 'admin'
+          ? d.tipo in ['modificacion', 'devolucion']
+          : (d.tipo in ['descuento-cruzado', 'devolucion-cruzada'] && d.cajero != yo))
         && d.admin == yo
         && d.fecha == request.time
         && esTexto(d.detalle, 200)

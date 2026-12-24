@@ -33,6 +33,10 @@ import {
   armarVenta, validarVenta, interpretarCodigoBalanza, nombreMetodo,
   milesimasLbDesdeTexto, formatearLibras, precioPorLibra, lineaEnLibras, pesoDeLinea, textoPesoDeLinea, porUnidadDePeso,
 } from './ticket.js';
+// Quién autoriza qué (verificación cruzada) también está en ticket.js, pero se toma del módulo
+// entero y no por nombre: justo después de un despliegue este archivo puede cargarse con el
+// ticket.js de la versión anterior, y un nombre que falta dejaría la caja sin abrir.
+import * as moduloTicket from './ticket.js';
 import { crearBascula, describirBascula, estadoLectura, PROTOCOLOS } from './bascula.js';
 import { resumirTurno, milisDe, NOMBRE_MOVIMIENTO, nombreMovimiento } from './turnos.js';
 import { reciboVenta, reciboTurno, comprobanteMovimiento, comprobanteApertura, imprimir } from './recibo.js';
@@ -1932,8 +1936,9 @@ async function pesarSinProducto() {
   const devolucion = estado.ticket.modo === 'devolucion';
   const importe = importeLb(peso.milesimas, precioLb);
   const limite = estado.config.limiteVentaLibreCentavos;
-  if (!devolucion && limite > 0 && importe > limite) {
-    const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
+  // También en una devolución: la que autorizó un administrador ya lo cubre; la que autorizó otra cajera, no.
+  if (limite > 0 && importe > limite) {
+    const autorizado = await asegurarAutorizacion('venta-libre', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
     if (!autorizado) return;
   }
   agregarLinea(lineaDeDepartamento(depto, precioLb, { pesoMilesimasLb: (devolucion ? -1 : 1) * peso.milesimas, pesoManual: peso.manual }));
@@ -2112,10 +2117,11 @@ async function venderDepartamento(depto, { precioCentavos = null, upc = null } =
   if (precio > LIMITES_TICKET.precioCentavos) throw fallo(tx('El precio es demasiado alto.'));
   const devolucion = estado.ticket.modo === 'devolucion';
   const limite = estado.config.limiteVentaLibreCentavos;
-  // El límite es por línea: «3 ×» de $150 son $450.
+  // El límite es por línea: «3 ×» de $150 son $450. También en una devolución: la que autorizó un
+  // administrador ya lo cubre; la que autorizó otra cajera, no (pide a un administrador).
   const importe = precio * (estado.multiplicador ?? 1);
-  if (!devolucion && limite > 0 && importe > limite) {
-    const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
+  if (limite > 0 && importe > limite) {
+    const autorizado = await asegurarAutorizacion('venta-libre', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importe), nombre: depto.nombre, limite: dinero(limite) }));
     if (!autorizado) return false;
   }
   const cantidad = tomarMultiplicador() ?? 1;
@@ -2438,8 +2444,8 @@ async function cambiarPrecio(linea) {
     if (nuevo === null) return;
     const limite = estado.config.limiteVentaLibreCentavos;
     const importeNuevo = linea.unidad === 'peso' ? dividirRedondeado(Math.abs(pesoDeLinea(linea)) * nuevo, 1000) : nuevo;
-    if (!devolucion && limite > 0 && importeNuevo > limite) {
-      const autorizado = await asegurarAutorizacion('modificacion', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importeNuevo), nombre: linea.nombre, limite: dinero(limite) }));
+    if (limite > 0 && importeNuevo > limite) {
+      const autorizado = await asegurarAutorizacion('venta-libre', tEs('Venta libre de {importe} en {nombre} (más de {limite})', { importe: dinero(importeNuevo), nombre: linea.nombre, limite: dinero(limite) }));
       if (!autorizado) return;
     }
     const antes = linea.precioUnitarioCentavos;
@@ -2456,8 +2462,7 @@ async function cambiarPrecio(linea) {
     nota: `${tx('Precio del catálogo: {precio}.', { precio: `${dinero(original)}${porUnidad}` })} ${estado.personal.rol === 'admin' ? '' : tx('Necesita la autorización de un administrador.')}`,
   });
   if (nuevo === null || nuevo === linea.precioUnitarioCentavos) return;
-  const tipo = devolucion ? 'devolucion' : 'modificacion';
-  const autorizado = await asegurarAutorizacion(tipo, tEs('Cambio de precio: {nombre} {antes} → {nuevo}', { nombre: linea.nombre, antes: `${dinero(original)}${porUnidad}`, nuevo: `${dinero(nuevo)}${porUnidad}` }));
+  const autorizado = await asegurarAutorizacion('precio', tEs('Cambio de precio: {nombre} {antes} → {nuevo}', { nombre: linea.nombre, antes: `${dinero(original)}${porUnidad}`, nuevo: `${dinero(nuevo)}${porUnidad}` }));
   if (!autorizado) return;
   const anterior = linea.precioUnitarioCentavos;
   linea.precioUnitarioCentavos = nuevo;
@@ -2555,7 +2560,7 @@ async function descuentoLinea(linea) {
   }
   const descuento = await pedirDescuento({ titulo: `${tx('Descuento')} · ${nombreLinea(linea)}`, baseCentavos: importeBruto(linea) });
   if (!descuento) return;
-  const autorizado = await asegurarAutorizacion('modificacion', tEs('Descuento de {descuento} a {nombre}', { descuento: descuentoGuardado(descuento), nombre: linea.nombre }));
+  const autorizado = await asegurarAutorizacion('descuento', tEs('Descuento de {descuento} a {nombre}', { descuento: descuentoGuardado(descuento), nombre: linea.nombre }));
   if (!autorizado) return;
   linea.descuento = descuento;
   estado.resaltar = linea.id;
@@ -2584,7 +2589,7 @@ async function descuentoTicket() {
   const calculo = calcular();
   const descuento = await pedirDescuento({ titulo: tx('Descuento a todo el ticket'), baseCentavos: calculo.subtotalCentavos });
   if (!descuento) return;
-  const autorizado = await asegurarAutorizacion('modificacion', tEs('Descuento de {descuento} a todo el ticket', { descuento: descuentoGuardado(descuento) }));
+  const autorizado = await asegurarAutorizacion('descuento', tEs('Descuento de {descuento} a todo el ticket', { descuento: descuentoGuardado(descuento) }));
   if (!autorizado) return;
   t.descuentoTicket = descuento;
   cambio();
@@ -2600,7 +2605,8 @@ function anularLinea(linea) {
   if (t.lineas.length === 0) {
     t.descuentoTicket = null;
     // La autorización era para lo que llevaba este ticket: el siguiente cliente necesita la suya.
-    if (t.autorizacion?.tipo === 'modificacion') t.autorizacion = null;
+    // (La de una devolución sigue: es para esa devolución, que continúa.)
+    if (t.modo !== 'devolucion') t.autorizacion = null;
   }
   estado.seleccion = null;
   cambio();
@@ -2620,31 +2626,88 @@ function moverSeleccion(delta) {
 
 // ===================================================================== autorizaciones
 
-/** Pide la autorización de un administrador (una vez por ticket); el admin que vende no la necesita. */
-async function asegurarAutorizacion(tipo, detalle) {
+// Con el ticket.js de la versión anterior (una carga mezclada): como antes, solo un administrador.
+const tipoAutorizacionAdmin = (devolucion) => (devolucion ? 'devolucion' : 'modificacion');
+const tipoAutorizacionCruzada = moduloTicket.tipoAutorizacionCruzada ?? (() => null);
+const autorizacionValePara = moduloTicket.autorizacionValePara ?? ((venta, tipo) => tipo === tipoAutorizacionAdmin(venta.tipo === 'devolucion'));
+
+/**
+ * Pide una autorización para lo que se va a hacer (`peticion`: 'descuento',
+ * 'devolucion', 'precio' o 'venta-libre'). El admin que vende no la necesita.
+ * Un descuento o una devolución los autoriza otro colaborador o un
+ * administrador (nunca quien atiende esta caja); lo demás, un administrador.
+ * La de un administrador vale para todo lo que lleve ese ticket: no se vuelve
+ * a pedir. La de otro colaborador vale para lo que vio y autorizó: lo
+ * siguiente que necesite autorización en ese ticket se pide otra vez (js/ticket.js).
+ */
+async function asegurarAutorizacion(peticion, detalle) {
   if (estado.personal.rol === 'admin') return true;
-  const actual = estado.ticket.autorizacion;
-  if (actual?.tipo === tipo) return true;
-  const resultado = await pedirAutorizacion(tipo, detalle);
+  const devolucion = estado.ticket.modo === 'devolucion';
+  const tipo = tipoAutorizacionAdmin(devolucion);
+  if (estado.ticket.autorizacion?.tipo === tipo) return true;
+  const resultado = await pedirAutorizacion({ peticion, tipo, tipoCruzado: tipoAutorizacionCruzada(peticion), detalle });
   if (!resultado) return false;
-  estado.ticket.autorizacion = { id: resultado.id, admin: resultado.admin, nombre: resultado.nombreAdmin, tipo };
+  // `tipo` es el que quedó guardado: el del administrador o el de la verificación cruzada.
+  estado.ticket.autorizacion = { id: resultado.id, admin: resultado.admin, nombre: resultado.nombreAdmin, tipo: resultado.tipo ?? tipo };
   cambio();
   avisar(tx('Autorizado por {nombre}.', { nombre: resultado.nombreAdmin }), 'ok');
   evento('autorizacion', tEs('{admin} autorizó: {detalle}', { admin: resultado.nombreAdmin, detalle }));
   return true;
 }
 
+/**
+ * Antes de cobrar: lo que lleva el ticket tiene que estar autorizado por quien
+ * puede autorizarlo. Cada cosa se pide al hacerla, así que aquí no debería
+ * faltar nada; si falta (un ticket guardado que ya no cuadra con su
+ * autorización), se pide ahora, antes de que el cliente pague: el servidor
+ * rechazaría la venta ya cobrada.
+ */
+async function asegurarTicketAutorizado(calculo) {
+  if (estado.personal.rol === 'admin') return true;
+  const t = estado.ticket;
+  const devolucion = t.modo === 'devolucion';
+  const cambiada = t.lineas.find((l) => l.precioOriginalCentavos !== null && l.precioOriginalCentavos !== undefined);
+  const resumen = {
+    tipo: devolucion ? 'devolucion' : 'venta',
+    descuentoLineasCentavos: calculo.descuentoLineasCentavos,
+    descuentoTicketCentavos: calculo.descuentoTicketCentavos,
+    cambiosPrecio: cambiada ? 1 : 0,
+  };
+  if (!moduloTicket.requiereAutorizacion(resumen)) return true;
+  if (t.autorizacion && autorizacionValePara(resumen, t.autorizacion.tipo)) return true;
+  if (cambiada) {
+    const porUnidad = cambiada.unidad === 'peso' ? porUnidadDePeso(cambiada) : '';
+    return asegurarAutorizacion('precio', tEs('Cambio de precio: {nombre} {antes} → {nuevo}', {
+      nombre: cambiada.nombre, antes: `${dinero(cambiada.precioOriginalCentavos)}${porUnidad}`, nuevo: `${dinero(cambiada.precioUnitarioCentavos)}${porUnidad}`,
+    }));
+  }
+  if (devolucion) return asegurarAutorizacion('devolucion', t.ventaOriginal ? tEs('Devolución del ticket {folio}', { folio: t.ventaOriginal }) : tEs('Devolución sin recibo'));
+  return asegurarAutorizacion('descuento', tEs('Descuento de {descuento} a todo el ticket', { descuento: dinero(calculo.descuentoLineasCentavos + calculo.descuentoTicketCentavos) }));
+}
+
 /** Lo que se espera al servidor al autorizar (con internet tarda uno o dos segundos). */
 const ESPERA_AUTORIZACION_MS = 12000;
 
-function pedirAutorizacion(tipo, detalle) {
+/**
+ * El diálogo del NIP de quien autoriza. Con `tipoCruzado` (descuento o
+ * devolución) vale el de otro colaborador o el de un administrador; sin él,
+ * solo el de un administrador.
+ */
+function pedirAutorizacion({ peticion, tipo, tipoCruzado, detalle }) {
+  const cruzada = !!tipoCruzado;
   const nip = h('input', { id: 'aut-nip', type: 'password', inputmode: 'none', autocomplete: 'off', maxlength: 6 });
+  const titulo = !cruzada ? tx('Autorización de administrador') : (peticion === 'devolucion' ? tx('Autorizar devolución') : tx('Autorizar descuento'));
   return abrirDialogo({
-    titulo: tipo === 'devolucion' ? tx('Autorizar devolución') : tx('Autorización de administrador'),
+    titulo,
     cuerpo: [
       h('p', { class: 'dlg__texto' }, h('strong', { text: traducirTextoEvento(detalle) })),
-      h('p', { class: 'dlg__nota', text: tx('Un administrador escribe aquí su NIP. El turno de la cajera sigue abierto.') }),
-      h('div', { class: 'campo-pos' }, h('label', { for: 'aut-nip', text: tx('NIP del administrador') }), nip),
+      h('p', {
+        class: 'dlg__nota',
+        text: cruzada
+          ? tx('Otro colaborador o un administrador escribe aquí su NIP. No puede ser quien atiende esta caja. El turno sigue abierto.')
+          : tx('Un administrador escribe aquí su NIP. El turno de la cajera sigue abierto.'),
+      }),
+      h('div', { class: 'campo-pos' }, h('label', { for: 'aut-nip', text: cruzada ? tx('NIP de quien autoriza') : tx('NIP del administrador') }), nip),
       tecladoNumerico({ destino: nip }),
     ],
     botones: [
@@ -2653,7 +2716,7 @@ function pedirAutorizacion(tipo, detalle) {
     ],
     alAbrir: () => nip.focus(),
     alPulsar: async (_valor, ctx) => {
-      if (!esNIP(nip.value)) throw new Error(tx('Escribe el NIP de 6 dígitos del administrador.'));
+      if (!esNIP(nip.value)) throw new Error(cruzada ? tx('Escribe el NIP de 6 dígitos de quien autoriza.') : tx('Escribe el NIP de 6 dígitos del administrador.'));
       if (!claveCajaValida(local.leerClaveCaja())) throw new Error(tx('Esta caja todavía no tiene su clave: al cerrar el turno, un administrador debe configurarla otra vez («Asignar esta computadora a otra caja»).'));
       // Autorizar pasa por el servidor. Si la caja ya sabe que no hay conexión (aunque haya wifi), lo dice
       // al momento; y si el servidor no contesta, a los ESPERA_AUTORIZACION_MS (Firebase esperaría 30 s
@@ -2662,7 +2725,7 @@ function pedirAutorizacion(tipo, detalle) {
       ctx.error(tx('Comprobando…'), 'info');
       let resultado;
       try {
-        resultado = await conTope(autorizarComoAdmin({ nip: nip.value, claveCaja: local.leerClaveCaja(), tipo, turno: estado.turno, detalle }), ESPERA_AUTORIZACION_MS);
+        resultado = await conTope(autorizarComoAdmin({ nip: nip.value, claveCaja: local.leerClaveCaja(), tipo, tipoCruzado, turno: estado.turno, detalle }), ESPERA_AUTORIZACION_MS);
       } catch (error) {
         nip.value = '';
         throw new Error(CREDENCIAL_INCORRECTA.has(String(error?.code ?? '')) ? tx('NIP incorrecto.') : mensajeDe(error));
@@ -2686,7 +2749,7 @@ function pedirFolioOriginal() {
       h('p', { class: 'dlg__texto', text: tx('Escanea el código de barras del recibo original o escribe su folio.') }),
       h('label', { for: 'folio-original', text: tx('Folio del ticket original') }),
       campo,
-      h('p', { class: 'dlg__nota', text: tx('Si el cliente no trae recibo, toca «Sin recibo». La devolución necesita la autorización de un administrador.') }),
+      h('p', { class: 'dlg__nota', text: tx('Si el cliente no trae recibo, toca «Sin recibo». La devolución la autoriza otro colaborador o un administrador.') }),
     ],
     botones: [
       { texto: tx('Cancelar'), valor: null, cerrar: true },
@@ -2845,6 +2908,7 @@ async function cobrarTicket() {
   const devolucion = t.modo === 'devolucion';
   if (devolucion && calculo.totalCentavos >= 0) throw fallo(tx('La devolución no tiene importe.'));
   if (!devolucion && calculo.totalCentavos < 0) throw fallo(tx('El total no puede ser negativo.'));
+  if (!(await asegurarTicketAutorizado(calculo))) return;
   let pagos = [];
   if (calculo.totalCentavos !== 0) {
     try {
@@ -2877,7 +2941,9 @@ async function finalizarVenta(calculo, pagos) {
   const ahora = new Date();
   const dia = claveDia(ahora);
   const numero = local.tomarNumero(turno.caja, dia);
-  const autorizacion = t.autorizacion?.tipo === (tipo === 'devolucion' ? 'devolucion' : 'modificacion') ? t.autorizacion : null;
+  // La autorización del ticket, si es de su clase: de una venta o de una devolución (de un administrador o cruzada).
+  const clasesAutorizacion = tipo === 'devolucion' ? ['devolucion', 'devolucion-cruzada'] : ['modificacion', 'descuento-cruzado'];
+  const autorizacion = clasesAutorizacion.includes(t.autorizacion?.tipo) ? t.autorizacion : null;
   const venta = armarVenta(calculo, pagos, {
     folio: folioVenta(ahora, turno.numeroCaja, numero),
     numero,

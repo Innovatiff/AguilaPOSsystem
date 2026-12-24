@@ -308,7 +308,9 @@ ticket + impuesto`, `base gravada + tasa cero = subtotal − descuento al
 ticket`, payments by method add up to `total + redondeo`, `|redondeo| ≤ 2`;
 a sale is ≥ 0 and a return < 0; discounts, price changes and returns carry an
 approval (`autorizaciones`) for that shift and cashier, unless the cashier is
-an admin. The rules cannot loop over lines: the register validates every line
+an admin: an admin's approval for anything, a colleague's (cross-team
+verification) only for a sale with discounts or a return, and never when
+`cambiosPrecio` > 0. The rules cannot loop over lines: the register validates every line
 (`validarVenta`) before saving. A ticket synced after its shift was closed is
 still accepted (offline registers).
 
@@ -323,11 +325,24 @@ register writes it in Spanish («3 artículo(s)», «Ticket en espera cancelado 
 cerrar el turno») and the back office shows it in the reader's language.
 
 ### `autorizaciones/{autorizacionId}`
-Written by an admin from the register with their own code and PIN, in a
-separate session: `tipo` (`modificacion` for discounts, price changes and
-large open-price sales; `devolucion` for returns), `turno`, `caja`, `cajero`,
-`admin`, `fecha` (server time), `detalle`. Only for an open shift of that
-cashier on that register. Immutable.
+Written from the register by the person who approves, with their own PIN, in
+a separate session: `tipo`, `turno`, `caja`, `cajero`, `admin`, `fecha`
+(server time), `detalle`. `admin` is the code of whoever approved, admin or
+not (the field keeps its name). Only for an open shift of that cashier on
+that register. Immutable.
+
+| `tipo` | written by | covers |
+|---|---|---|
+| `modificacion` | an admin | a sale: discounts, price changes and large open-price amounts |
+| `devolucion` | an admin | a return, with whatever it carries |
+| `descuento-cruzado` | any other active staff member, never the shift's cashier | a sale with discounts and no price change |
+| `devolucion-cruzada` | any other active staff member, never the shift's cashier | a return with no price change |
+
+The last two are the cross-team verification: nobody approves their own. The
+register asks for a colleague's PIN again for each discount (an admin's
+approval covers the whole ticket), and asks for an admin when a ticket a
+colleague approved gets a price change or an open-price amount over the
+limit; the admin's approval then replaces the colleague's on that ticket.
 
 ### `eventos/{eventoId}`
 Live register activity for **Movimientos en vivo** and the audit history of

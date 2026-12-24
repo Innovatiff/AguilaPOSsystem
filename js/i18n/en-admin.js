@@ -288,6 +288,9 @@ export const ADMIN = Object.freeze({
   'Demasiadas cuentas previas para este código.': 'Too many previous accounts for this employee number.',
   'Sin sesión': 'Not signed in',
   'Esa persona no es administradora: no puede autorizar.': 'That person is not an administrator and cannot approve.',
+  'Esa persona no está activa: no puede autorizar.': 'That person is not active and cannot approve.',
+  'Ese NIP es de quien atiende esta caja. Tiene que autorizar otro colaborador o un administrador.': 'That PIN belongs to the cashier on this register. Another team member or an administrator has to approve.',
+  'El servidor no aceptó la autorización de {nombre}. Que autorice un administrador.': 'The server did not accept the approval from {nombre}. Have an administrator approve.',
   'La clave de caja guardada está dañada.': 'The saved register key is damaged.',
   'Clave de caja inválida.': 'Invalid register key.',
 

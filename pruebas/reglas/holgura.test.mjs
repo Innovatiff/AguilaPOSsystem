@@ -63,6 +63,9 @@ function venta(email, { cantidad = 2, descuentoTicket = null, tipo, extra = {} }
 
 const conTurno = (cajero) => ({ 'turnos/t1': turnoAbierto(cajero), 'cajas/c1': caja({ turnoActual: 't1', turnoCajero: cajero, turnoCajeroNombre: cajero, turnoDesde: AHORA }) });
 const autorizacion = (tipo) => ({ tipo, turno: 't1', caja: 'c1', cajero: '100123', admin: '100150', fecha: AHORA, detalle: 'x' });
+/** Verificación cruzada: la que da Luis (otra cajera, no un admin) para el turno de María. */
+const LUIS = correoDeAcceso('100124');
+const cruzada = (tipo) => ({ ...autorizacion(tipo), admin: '100124' });
 
 function loteAbrir(db) {
   const lote = writeBatch(db);
@@ -114,6 +117,8 @@ const ESCENARIOS = [
   { nombre: 'venta en efectivo de la cajera', ancla: ANCLA.venta, datos: conTurno('100123'), quien: MARIA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(MARIA)) },
   { nombre: 'venta con descuento autorizado', ancla: ANCLA.venta, datos: { ...conTurno('100123'), 'autorizaciones/a1': autorizacion('modificacion') }, quien: MARIA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(MARIA, { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 }, extra: { autorizacion: 'a1', autorizadoPor: '100150' } })) },
   { nombre: 'devolución autorizada', ancla: ANCLA.venta, datos: { ...conTurno('100123'), 'autorizaciones/a1': autorizacion('devolucion') }, quien: MARIA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(MARIA, { cantidad: -1, tipo: 'devolucion', extra: { autorizacion: 'a1', autorizadoPor: '100150' } })) },
+  { nombre: 'venta con descuento autorizado por otra cajera', ancla: ANCLA.venta, datos: { ...conTurno('100123'), 'autorizaciones/x1': cruzada('descuento-cruzado') }, quien: MARIA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(MARIA, { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 }, extra: { autorizacion: 'x1', autorizadoPor: '100124' } })) },
+  { nombre: 'devolución autorizada por otra cajera', ancla: ANCLA.venta, datos: { ...conTurno('100123'), 'autorizaciones/x1': cruzada('devolucion-cruzada') }, quien: MARIA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(MARIA, { cantidad: -1, tipo: 'devolucion', extra: { autorizacion: 'x1', autorizadoPor: '100124' } })) },
   { nombre: 'venta del admin con descuento', ancla: ANCLA.venta, datos: conTurno('100150'), quien: JEFA, accion: (db) => setDoc(doc(db, 'ventas/v1'), venta(JEFA, { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } })) },
   { nombre: 'abrir turno (turno)', ancla: ANCLA.abrirTurno, datos: {}, quien: MARIA, accion: (db) => loteAbrir(db).commit() },
   { nombre: 'abrir turno (caja)', ancla: ANCLA.caja, datos: {}, quien: MARIA, accion: (db) => loteAbrir(db).commit() },
@@ -122,6 +127,7 @@ const ESCENARIOS = [
   { nombre: 'cierre forzado por un admin', ancla: ANCLA.cerrarTurno, datos: conTurno('100123'), quien: JEFA, accion: (db) => loteCerrar(db, '100150').commit() },
   { nombre: 'retiro de efectivo', ancla: ANCLA.movimiento, datos: conTurno('100123'), quien: MARIA, accion: (db) => setDoc(doc(db, 'movimientosCaja/m1'), { turno: 't1', caja: 'c1', tienda: 'talbot', cajero: '100123', cajeroNombre: 'María', tipo: 'retiro', importeCentavos: 10000, motivo: null, fecha: Timestamp.now(), registradoEn: serverTimestamp() }) },
   { nombre: 'autorización de un admin', ancla: ANCLA.autorizacion, datos: conTurno('100123'), quien: JEFA, accion: (db) => setDoc(doc(db, 'autorizaciones/a1'), { ...autorizacion('modificacion'), fecha: serverTimestamp() }) },
+  { nombre: 'autorización de otra cajera (verificación cruzada)', ancla: ANCLA.autorizacion, datos: { ...conTurno('100123'), 'staff/100124': ficha('100124', 'Luis', 'empleado') }, quien: LUIS, accion: (db) => setDoc(doc(db, 'autorizaciones/x1'), { ...cruzada('devolucion-cruzada'), fecha: serverTimestamp() }) },
   {
     nombre: 'cambio de precio con historial',
     ancla: ANCLA.producto,

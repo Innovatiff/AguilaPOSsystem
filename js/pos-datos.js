@@ -616,14 +616,23 @@ export async function comprobarSecretoEnServidor(secreto) {
 }
 
 /**
- * Un administrador autoriza algo en la caja con su NIP (la clave de la caja
- * dice de quién es; js/nip.js), en una sesión aparte que se descarta al
- * terminar: el turno de la cajera sigue abierto. Escribe autorizaciones/{id}
- * con la sesión del administrador. Necesita conexión.
- * @param {{ nip: string, claveCaja: string, tipo: 'modificacion'|'devolucion', turno: object, detalle: string }} datos
- * @returns {Promise<{ id: string, admin: string, nombreAdmin: string }>}
+ * Alguien autoriza algo en la caja con su NIP (la clave de la caja dice de
+ * quién es; js/nip.js), en una sesión aparte que se descarta al terminar: el
+ * turno de la cajera sigue abierto. Escribe autorizaciones/{id} con la sesión
+ * de quien autoriza. Necesita conexión.
+ *
+ * Autoriza un administrador, con `tipo`. Si se da `tipoCruzado` (un descuento
+ * o una devolución: js/ticket.js, tipoAutorizacionCruzada), también puede
+ * autorizar otra persona del personal activo, y queda con ese tipo; nunca
+ * quien tiene el turno: nadie autoriza lo suyo. Las reglas comprueban lo mismo.
+ *
+ * (Conserva el nombre de cuando solo autorizaba un administrador: la caja lo
+ * importa por ese nombre, y un archivo de una versión puede cargarse con el
+ * otro de la anterior justo después de un despliegue.)
+ * @param {{ nip: string, claveCaja: string, tipo: 'modificacion'|'devolucion', tipoCruzado?: 'descuento-cruzado'|'devolucion-cruzada'|null, turno: object, detalle: string }} datos
+ * @returns {Promise<{ id: string, admin: string, nombreAdmin: string, tipo: string }>} `admin` es quien autorizó (su código), sea o no administrador; `tipo`, el que quedó guardado
  */
-export async function autorizarComoAdmin({ nip, claveCaja, tipo, turno, detalle }) {
+export async function autorizarComoAdmin({ nip, claveCaja, tipo, tipoCruzado = null, turno, detalle }) {
   const correo = await correoDeNip(nip, claveCaja);
   const sesion = autenticacionSecundaria({ conFirestore: true });
   try {
@@ -631,20 +640,37 @@ export async function autorizarComoAdmin({ nip, claveCaja, tipo, turno, detalle 
     const admin = usuarioDe(credencial.user.email);
     const ficha = await getDoc(doc(sesion.db, 'staff', admin));
     const datos = ficha.exists() ? ficha.data() : null;
-    if (!datos || datos.activo !== true || datos.rol !== 'admin') {
-      throw Object.assign(new Error(t('Esa persona no es administradora: no puede autorizar.')), { code: 'caja/no-admin' });
+    const activo = datos?.activo === true;
+    const esAdmin = activo && datos.rol === 'admin';
+    if (!esAdmin) {
+      if (!tipoCruzado) throw Object.assign(new Error(t('Esa persona no es administradora: no puede autorizar.')), { code: 'caja/no-admin' });
+      if (!activo) throw Object.assign(new Error(t('Esa persona no está activa: no puede autorizar.')), { code: 'caja/no-activo' });
+      if (admin === turno.cajero) {
+        throw Object.assign(new Error(t('Ese NIP es de quien atiende esta caja. Tiene que autorizar otro colaborador o un administrador.')), { code: 'caja/autorizacion-propia' });
+      }
     }
+    const nombreAdmin = datos.nombre || admin;
+    const tipoGuardado = esAdmin ? tipo : tipoCruzado;
     const ref = doc(collection(sesion.db, 'autorizaciones'));
-    await setDoc(ref, {
-      tipo,
-      turno: turno.id,
-      caja: turno.caja,
-      cajero: turno.cajero,
-      admin,
-      fecha: serverTimestamp(),
-      detalle: String(detalle ?? '').slice(0, 200),
-    });
-    return { id: ref.id, admin, nombreAdmin: datos.nombre || admin };
+    try {
+      await setDoc(ref, {
+        tipo: tipoGuardado,
+        turno: turno.id,
+        caja: turno.caja,
+        cajero: turno.cajero,
+        admin,
+        fecha: serverTimestamp(),
+        detalle: String(detalle ?? '').slice(0, 200),
+      });
+    } catch (error) {
+      // El servidor no deja autorizar a quien no es administrador: las reglas publicadas son las de antes
+      // de la verificación cruzada, o el turno ya no está abierto. Se dice qué hacer, no «sin permiso».
+      if (!esAdmin && error?.code === 'permission-denied') {
+        throw Object.assign(new Error(t('El servidor no aceptó la autorización de {nombre}. Que autorice un administrador.', { nombre: nombreAdmin })), { code: 'caja/cruzada-rechazada' });
+      }
+      throw error;
+    }
+    return { id: ref.id, admin, nombreAdmin, tipo: tipoGuardado };
   } finally {
     await signOut(sesion.auth).catch(() => {});
     await sesion.liberar().catch(() => {});

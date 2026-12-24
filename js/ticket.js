@@ -541,12 +541,60 @@ export function armarVenta(calculo, pagos, meta) {
   };
 }
 
-/** ¿La venta necesita autorización de un administrador? (descuentos, cambios de precio o devolución) */
+/** ¿La venta necesita autorización? (descuentos, cambios de precio o devolución; salvo que venda un administrador) */
 export function requiereAutorizacion(venta) {
   return venta.tipo === 'devolucion'
     || venta.descuentoLineasCentavos > 0
     || venta.descuentoTicketCentavos > 0
     || venta.cambiosPrecio > 0;
+}
+
+// ------------------------------------------------------------- quién autoriza qué
+
+/**
+ * Verificación cruzada. En la caja se piden cuatro cosas (`peticion`):
+ *   'descuento'    descuento a una línea o a todo el ticket
+ *   'devolucion'   empezar una devolución
+ *   'precio'       cambiar el precio de un producto del catálogo
+ *   'venta-libre'  venta por departamento por encima del límite
+ * Un descuento o una devolución los autoriza otra persona del personal (quien
+ * tiene el turno de esa caja no: nadie autoriza lo suyo) o un administrador.
+ * Lo demás, solo un administrador. El administrador que vende no necesita nada.
+ *
+ * Lo que queda guardado (autorizaciones/{id}.tipo):
+ *   'modificacion'        un administrador, en una venta: vale para todo ese ticket
+ *   'devolucion'          un administrador, en una devolución: vale para toda esa devolución
+ *   'descuento-cruzado'   otra cajera, en una venta: el descuento que vio y autorizó
+ *   'devolucion-cruzada'  otra cajera: la devolución, sin cambios de precio
+ * La de un administrador vale para todo lo que lleve ese ticket. La de otra
+ * cajera, para lo que autorizó: otro descuento en el mismo ticket (o cambiar el
+ * que hay) se pide otra vez, y un cambio de precio o una venta libre por
+ * encima del límite piden a un administrador, cuya autorización sustituye a
+ * la de la cajera (js/caja.js, asegurarAutorizacion).
+ * firestore.rules comprueba al crear la autorización quién puede escribir cada
+ * tipo, y al guardar la venta que el tipo valga para ella (crearAutorizacion,
+ * autorizacionCoincide).
+ */
+export const TIPOS_AUTORIZACION = Object.freeze(['modificacion', 'devolucion', 'descuento-cruzado', 'devolucion-cruzada']);
+const TIPO_CRUZADO = Object.freeze(Object.assign(Object.create(null), { descuento: 'descuento-cruzado', devolucion: 'devolucion-cruzada' }));
+
+/** El tipo con que queda la autorización de un administrador: según el ticket sea una devolución o una venta. */
+export const tipoAutorizacionAdmin = (devolucion) => (devolucion ? 'devolucion' : 'modificacion');
+
+/** El tipo con que queda la autorización de otra cajera, o null si eso solo lo autoriza un administrador. */
+export const tipoAutorizacionCruzada = (peticion) => TIPO_CRUZADO[peticion] ?? null;
+
+/**
+ * ¿Una autorización de este tipo vale para esta venta al guardarla? Lo mismo
+ * que comprueba firestore.rules (autorizacionCoincide). La caja lo mira antes
+ * de cobrar: una venta que el servidor rechazaría no se cobra.
+ * @param {{ tipo: string, cambiosPrecio: number }} venta
+ * @param {string|null|undefined} tipoAutorizacion  el `tipo` de la autorización del ticket
+ */
+export function autorizacionValePara(venta, tipoAutorizacion) {
+  const devolucion = venta.tipo === 'devolucion';
+  if (tipoAutorizacion === tipoAutorizacionAdmin(devolucion)) return true;
+  return venta.cambiosPrecio === 0 && tipoAutorizacion === (devolucion ? 'devolucion-cruzada' : 'descuento-cruzado');
 }
 
 const esEntero = (v) => Number.isSafeInteger(v);

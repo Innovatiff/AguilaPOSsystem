@@ -121,7 +121,6 @@ export const BACKOFFICE = Object.freeze({
   'Con descuento': 'With discount',
   'Con cambio de precio': 'With price change',
   'Con artículos anulados': 'With voided items',
-  'Autorizada por un admin': 'Approved by an admin',
   'Con venta libre (sin código)': 'With open-price sale (no barcode)',
   'Sin marcas': 'No flags',
   'Número de recibo o nombre del artículo': 'Receipt number or item name',

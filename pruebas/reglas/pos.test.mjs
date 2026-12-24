@@ -103,6 +103,10 @@ function movimiento(email, extra = {}) {
 function autorizacion(emailAdmin, extra = {}) {
   return { tipo: 'modificacion', turno: 't1', caja: 'c1', cajero: '100123', admin: usuarioDe(emailAdmin), fecha: serverTimestamp(), detalle: 'Descuento 10 %', ...extra };
 }
+/** Verificación cruzada: la que da otra persona del personal (no un admin) para el turno de María. */
+function cruzada(email, extra = {}) {
+  return autorizacion(email, { tipo: 'descuento-cruzado', ...extra });
+}
 
 describe('reglas del POS', () => {
   before(async () => {
@@ -221,7 +225,7 @@ describe('reglas del POS', () => {
       await assertFails(setDoc(doc(db, 'ventas/v1'), { ...v, lineas: [] }));
       await assertFails(setDoc(doc(db, 'ventas/v1'), { ...v, propina: 100 }));
     });
-    it('un descuento o una devolución necesitan la autorización de un admin para ese turno', async () => {
+    it('un descuento o una devolución necesitan una autorización para ese turno: aquí, la de un admin', async () => {
       const db = contexto(MARIA);
       const conDescuento = venta(MARIA, { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } });
       await assertFails(setDoc(doc(db, 'ventas/v1'), conDescuento));
@@ -245,7 +249,7 @@ describe('reglas del POS', () => {
       const v = venta(MARIA, { cantidad: 2, tipo: 'devolucion', extra: { autorizacion: 'a1', autorizadoPor: ADMIN } });
       await assertFails(setDoc(doc(contexto(MARIA), 'ventas/v1'), v));
     });
-    it('una autorización solo la escribe un admin, a su nombre, para un turno abierto de esa cajera', async () => {
+    it('la autorización de un admin: a su nombre, para un turno abierto de esa cajera', async () => {
       await assertFails(setDoc(doc(contexto(ADMIN), 'autorizaciones/a1'), autorizacion(ADMIN, { admin: '100150' })));
       await assertFails(setDoc(doc(contexto(ADMIN), 'autorizaciones/a1'), autorizacion(ADMIN, { cajero: '100124' })));
       await assertFails(setDoc(doc(contexto(ADMIN), 'autorizaciones/a1'), autorizacion(ADMIN, { fecha: Timestamp.now() })));
@@ -254,6 +258,141 @@ describe('reglas del POS', () => {
       await assertSucceeds(getDoc(doc(contexto(MARIA), 'autorizaciones/a1')));
       await assertFails(getDoc(doc(contexto(LUIS), 'autorizaciones/a1')));
       await assertFails(updateDoc(doc(contexto(ADMIN), 'autorizaciones/a1'), { detalle: 'otro' }));
+    });
+  });
+
+  describe('verificación cruzada: otra cajera autoriza un descuento o una devolución', () => {
+    const conDescuento = () => venta(MARIA, { descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } });
+    const devolucion = () => venta(MARIA, { cantidad: -1, tipo: 'devolucion' });
+
+    beforeEach(async () => {
+      await assertSucceeds(loteAbrir(MARIA).commit());
+    });
+
+    it('nadie autoriza lo suyo; otra persona del personal sí, y la venta la acepta', async () => {
+      const db = contexto(MARIA);
+      // la cajera del turno, con su propia sesión: ni descuento ni devolución
+      await assertFails(setDoc(doc(db, 'autorizaciones/x0'), cruzada(MARIA)));
+      await assertFails(setDoc(doc(db, 'autorizaciones/x0'), cruzada(MARIA, { tipo: 'devolucion-cruzada' })));
+      // ni a nombre de otra persona
+      await assertFails(setDoc(doc(db, 'autorizaciones/x0'), cruzada(LUIS)));
+      // Luis autoriza el descuento de María
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), cruzada(LUIS)));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), conDescuento()));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), { ...conDescuento(), autorizacion: 'x1', autorizadoPor: '100150' }));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), { ...conDescuento(), autorizacion: 'x1', autorizadoPor: '100123' }));
+      await assertSucceeds(setDoc(doc(db, 'ventas/v1'), { ...conDescuento(), autorizacion: 'x1', autorizadoPor: '100124' }));
+      // la de un descuento no vale para una devolución…
+      await assertFails(setDoc(doc(db, 'ventas/v2'), { ...devolucion(), autorizacion: 'x1', autorizadoPor: '100124' }));
+      // …la de una devolución sí, y no vale para un descuento
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'autorizaciones/x2'), cruzada(LUIS, { tipo: 'devolucion-cruzada', detalle: 'Devolución sin recibo' })));
+      await assertSucceeds(setDoc(doc(db, 'ventas/v2'), { ...devolucion(), autorizacion: 'x2', autorizadoPor: '100124' }));
+      await assertFails(setDoc(doc(db, 'ventas/v3'), { ...conDescuento(), autorizacion: 'x2', autorizadoPor: '100124' }));
+    });
+
+    it('un cambio de precio sigue pidiendo a un administrador, en una venta y en una devolución', async () => {
+      const db = contexto(MARIA);
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), cruzada(LUIS)));
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'autorizaciones/x2'), cruzada(LUIS, { tipo: 'devolucion-cruzada' })));
+      const conPrecio = venta(MARIA, { extra: { cambiosPrecio: 1 } });
+      const conDescuentoYPrecio = { ...conDescuento(), cambiosPrecio: 1 };
+      const devolucionConPrecio = { ...devolucion(), cambiosPrecio: 1 };
+      await assertFails(setDoc(doc(db, 'ventas/v1'), conPrecio));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), { ...conPrecio, autorizacion: 'x1', autorizadoPor: '100124' }));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), { ...conDescuentoYPrecio, autorizacion: 'x1', autorizadoPor: '100124' }));
+      await assertFails(setDoc(doc(db, 'ventas/v1'), { ...devolucionConPrecio, autorizacion: 'x2', autorizadoPor: '100124' }));
+      // con la de un administrador, sí
+      await assertSucceeds(setDoc(doc(contexto(JEFA), 'autorizaciones/a1'), autorizacion(JEFA)));
+      await assertSucceeds(setDoc(doc(contexto(JEFA), 'autorizaciones/a2'), autorizacion(JEFA, { tipo: 'devolucion' })));
+      await assertSucceeds(setDoc(doc(db, 'ventas/v1'), { ...conPrecio, autorizacion: 'a1', autorizadoPor: '100150' }));
+      await assertSucceeds(setDoc(doc(db, 'ventas/v2'), { ...conDescuentoYPrecio, autorizacion: 'a1', autorizadoPor: '100150' }));
+      await assertSucceeds(setDoc(doc(db, 'ventas/v3'), { ...devolucionConPrecio, autorizacion: 'a2', autorizadoPor: '100150' }));
+    });
+
+    it('lo de un administrador no lo escribe otra cajera, ni un administrador escribe la cruzada', async () => {
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), autorizacion(LUIS)));
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), autorizacion(LUIS, { tipo: 'devolucion' })));
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), cruzada(LUIS, { tipo: 'regalo' })));
+      await assertFails(setDoc(doc(contexto(JEFA), 'autorizaciones/x1'), cruzada(JEFA)));
+      await assertFails(setDoc(doc(contexto(ADMIN), 'autorizaciones/x1'), cruzada(ADMIN, { tipo: 'devolucion-cruzada' })));
+    });
+
+    it('solo personal activo, a su nombre, con la hora del servidor, para un turno abierto de esa cajera', async () => {
+      const luis = contexto(LUIS);
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { admin: '100150' })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { cajero: '100150' })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { caja: 'c2' })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { turno: 't9' })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { fecha: Timestamp.now() })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS, { detalle: 'x'.repeat(201) })));
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), { ...cruzada(LUIS), nota: 'de más' }));
+      await assertFails(setDoc(doc(entorno.unauthenticatedContext().firestore(), 'autorizaciones/x1'), cruzada(LUIS)));
+      // dado de baja: no autoriza
+      await sembrar({ 'staff/100124': { ...ficha('100124', 'Luis', 'empleado'), activo: false } });
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS)));
+      await sembrar({ 'staff/100124': ficha('100124', 'Luis', 'empleado') });
+      await assertSucceeds(setDoc(doc(luis, 'autorizaciones/x1'), cruzada(LUIS)));
+      // la leen la cajera del turno y un admin; no se cambia ni se borra
+      await assertSucceeds(getDoc(doc(contexto(MARIA), 'autorizaciones/x1')));
+      await assertSucceeds(getDoc(doc(contexto(ADMIN), 'autorizaciones/x1')));
+      await assertFails(getDoc(doc(luis, 'autorizaciones/x1')));
+      await assertFails(updateDoc(doc(luis, 'autorizaciones/x1'), { detalle: 'otro' }));
+      await assertFails(deleteDoc(doc(luis, 'autorizaciones/x1')));
+      // con el turno cerrado ya no se autoriza
+      await assertSucceeds(loteCerrar(MARIA).commit());
+      await assertFails(setDoc(doc(luis, 'autorizaciones/x2'), cruzada(LUIS)));
+    });
+
+    it('la cuenta de antes de restablecer el NIP ya no autoriza; la nueva sí', async () => {
+      // A Luis le restablecen el NIP: su ficha pasa a la cuenta 2. Quien conserve una sesión de la cuenta vieja no autoriza.
+      await sembrar({ 'staff/100124': { ...ficha('100124', 'Luis', 'empleado'), correoAuth: correoDeAcceso('100124', 2), cuentaVersion: 2 } });
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), cruzada(LUIS)));
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x1'), cruzada(LUIS, { tipo: 'devolucion-cruzada' })));
+      const luisNuevo = correoDeAcceso('100124', 2);
+      await assertSucceeds(setDoc(doc(contexto(luisNuevo), 'autorizaciones/x1'), cruzada(luisNuevo)));
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'ventas/v1'), { ...conDescuento(), autorizacion: 'x1', autorizadoPor: '100124' }));
+      // y lo mismo con una administradora: su cuenta vieja tampoco
+      await sembrar({ 'staff/100150': { ...ficha('100150', 'Jefa', 'admin'), correoAuth: correoDeAcceso('100150', 2), cuentaVersion: 2 } });
+      await assertFails(setDoc(doc(contexto(JEFA), 'autorizaciones/a1'), autorizacion(JEFA)));
+      await assertSucceeds(setDoc(doc(contexto(correoDeAcceso('100150', 2)), 'autorizaciones/a1'), autorizacion(JEFA)));
+    });
+
+    it('una cuenta sin ficha de personal no autoriza nada', async () => {
+      // un código que nadie tiene dado de alta, y un correo cualquiera con sesión
+      const sinFicha = correoDeAcceso('100199');
+      await assertFails(setDoc(doc(contexto(sinFicha), 'autorizaciones/x1'), cruzada(sinFicha)));
+      await assertFails(setDoc(doc(contexto(sinFicha), 'autorizaciones/x1'), cruzada(sinFicha, { tipo: 'devolucion-cruzada' })));
+      await assertFails(setDoc(doc(contexto(sinFicha), 'autorizaciones/x1'), autorizacion(sinFicha)));
+      const extrano = 'nadie@ejemplo.test';
+      await assertFails(setDoc(doc(contexto(extrano), 'autorizaciones/x1'), cruzada(extrano)));
+      await assertFails(setDoc(doc(contexto(extrano), 'autorizaciones/x1'), autorizacion(extrano, { tipo: 'devolucion' })));
+      // ni a nombre de alguien que sí tiene ficha
+      await assertFails(setDoc(doc(contexto(sinFicha), 'autorizaciones/x1'), cruzada(LUIS)));
+    });
+
+    it('entre dos cajas: cada una autoriza a la otra y ninguna a sí misma', async () => {
+      await sembrar({ 'cajas/c2': caja({ nombre: 'Caja 2', numero: 2 }) });
+      await assertSucceeds(loteAbrir(LUIS, { turnoId: 't2', cajaId: 'c2', numeroCaja: 2 }).commit());
+      const deLuis = { turno: 't2', caja: 'c2', cajero: '100124' };
+      // María (caja 1) autoriza la devolución de Luis (caja 2); Luis no puede autorizársela
+      await assertFails(setDoc(doc(contexto(LUIS), 'autorizaciones/x0'), cruzada(LUIS, { tipo: 'devolucion-cruzada', ...deLuis })));
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'autorizaciones/x1'), cruzada(MARIA, { tipo: 'devolucion-cruzada', ...deLuis })));
+      // y Luis autoriza el descuento de María
+      await assertSucceeds(setDoc(doc(contexto(LUIS), 'autorizaciones/x2'), cruzada(LUIS)));
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'ventas/v1'), { ...conDescuento(), autorizacion: 'x2', autorizadoPor: '100124' }));
+      // lo que María autorizó para Luis no le sirve a ella en su turno
+      await assertFails(setDoc(doc(contexto(MARIA), 'ventas/v2'), { ...devolucion(), autorizacion: 'x1', autorizadoPor: '100123' }));
+      // ni mezclando el turno de la autorización con el de la venta
+      await assertSucceeds(setDoc(doc(contexto(MARIA), 'autorizaciones/x3'), cruzada(MARIA, deLuis)));
+      await assertFails(setDoc(doc(contexto(MARIA), 'ventas/v2'), { ...conDescuento(), autorizacion: 'x3', autorizadoPor: '100123' }));
+    });
+
+    it('quien vende siendo administrador sigue sin necesitar autorización', async () => {
+      await assertSucceeds(loteCerrar(MARIA).commit());
+      await assertSucceeds(loteAbrir(JEFA, { turnoId: 't2' }).commit());
+      await assertSucceeds(setDoc(doc(contexto(JEFA), 'ventas/v1'), venta(JEFA, { turno: 't2', descuentoTicket: { tipo: 'porcentaje', puntosBase: 1000 } })));
+      await assertSucceeds(setDoc(doc(contexto(JEFA), 'ventas/v2'), venta(JEFA, { turno: 't2', cantidad: -1, tipo: 'devolucion' })));
+      await assertSucceeds(setDoc(doc(contexto(JEFA), 'ventas/v3'), venta(JEFA, { turno: 't2', extra: { cambiosPrecio: 1 } })));
     });
   });
 
