@@ -84,7 +84,13 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   discount asks again, a price change or an open-price amount over the limit
   still asks for an admin, a ticket whose approval does not fit is stopped
   before the payment, each sale is stored with who approved it and the rules
-  accept it), `backoffice` (dashboard,
+  accept it), `cronometro` (the register's stopwatch: codes typed by the
+  scanner and by hand are timed, one that waits for a weight is not; a charge
+  is timed in three parts against a print that takes a known time; a reprint
+  is not a charge; the figures survive a reload and hold nothing but times;
+  the drawer test prints a copy, records the drawer opening and times the
+  space bar; and with the stopwatch file missing from the server the register
+  still opens, sells and prints), `backoffice` (dashboard,
   journal, shifts, reports, registers, settings), `idioma` (the whole register
   in English: receipts, X and Z reports, switching language mid-sale, the
   customer display following the register, live activity read in English),
@@ -591,6 +597,58 @@ ready for the next person. (Firestore keeps each person's queue apart: signing
 out would leave those tickets on that computer until the same person signed in
 there again, and the shift would still look open.) Opening a shift,
 approvals and signing in need the internet.
+
+### Stopwatch (Más → Cronómetro)
+
+A measuring tool for one question: when staff say the register is slow, where
+do the seconds go on *that* computer? `js/cronometro.js` times every charge
+and every code as they happen and `Más (F9) → Cronómetro` shows the result in
+one table made to be photographed. It only measures: it changes nothing in the
+sale, writes nothing to the server, and what it keeps (in `localStorage`,
+key `aguila.pos.cronometro`) is times and counts, never products, amounts or
+people. The last 300 charges, 800 codes and 30 drawer tests are kept;
+"Borrar medidas" starts again (useful before and after changing a printer
+setting).
+
+Each row gives three figures in seconds: **Normal** (half the time it takes
+that or less), **Lento** (one time in ten takes longer) and **La peor**.
+
+- **Cobro**, from the payment being complete to the receipt handed to the
+  browser's print call, in three parts: saving the sale on the computer
+  (building it, validating it and waiting for it to be on disk, which the
+  register does before printing), building the receipt, and the print call
+  itself (`window.print()` keeps the page waiting while Chrome hands the
+  receipt over). A reprint, an X or a Z is not a charge.
+- **Códigos que entran directo**, from the Enter (scanner or keyboard) to the
+  article painted on screen, counted only when the line goes in within the
+  same turn as its Enter. A product that asks for a weight or a price, or
+  opens a window, is not the register's time and is left out. **So is every
+  code the register itself made wait**: a product that had to be looked up on
+  the server because the catalogue was still loading, or a code queued behind
+  an action still running. The rows therefore say how fast the register is
+  when it answers at once, not how often it keeps someone waiting; a slow
+  first few minutes after opening does not show here. When the code arrived
+  as one run of 8 or more characters less than a tenth of a second apart it
+  was the scanner, and the time it took to type it is kept too (a scanner set
+  to type slowly shows up here). Key times come from the system, so they
+  include the wait in the queue when the computer was busy (up to a minute;
+  beyond that nothing is a measure).
+- **Prueba del cajón**: what happens after the print call (Windows, the
+  driver, the printer, the drawer kick) cannot be seen from a page. "Probar el
+  cajón" prints a copy of the last ticket of the shift and the person presses
+  the space bar the moment the drawer opens; the register reports the total
+  and how much of it was the print call. It includes the person's reaction
+  (about two tenths of a second). The copy opens the drawer, so it is recorded
+  as a drawer opening with the reason "Prueba del cajón (copia del ticket …)".
+  A key still held down from "Empezar" is not the signal, and a signal that
+  comes more than a minute late is not a measure.
+
+The register loads the file apart, with `import()`, and every call into it is
+guarded: if the file does not arrive (a half-applied update, a cold start
+without network on a computer that never had it) the register opens and sells
+as always and the menu entry says the stopwatch did not load (closing the
+register window and opening it again with internet brings it; F5 is not a
+reload in the register, it is "Cantidad").
 
 ### Outages: minutes or hours without internet
 
@@ -1338,7 +1396,9 @@ some from its previous copy (the next load fixes it; the copy is refreshed in
 the background). A change must not turn that into an app that does not open:
 a new file must not be required by a page that can still be served old, and a
 new export must not be imported *by name* by a file that may arrive first
-(`js/tel-idioma.js` imports `js/idioma.js` whole for that reason).
+(`js/tel-idioma.js` imports `js/idioma.js` whole for that reason, and
+`js/caja.js` loads `js/cronometro.js` with `import()` so the register never
+depends on it).
 
 ## Updating the vendored barcode decoder
 

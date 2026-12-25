@@ -70,6 +70,19 @@ import { avisoZona, avisoReloj, relojMal } from './zona-horaria.js';
 
 const $ = (id) => document.getElementById(id);
 const PANTALLAS = ['cargando', 'configurar', 'acceso', 'venta'];
+
+// El cronómetro (js/cronometro.js) se carga aparte y sin esperarlo: si su archivo no llega (una
+// actualización a medias, un arranque sin red), la caja abre y vende igual, sin cronómetro.
+let cronometro = null;
+import('./cronometro.js').then((modulo) => { cronometro = modulo; }).catch(() => {});
+/** Avisa al cronómetro. Solo mide: pase lo que pase ahí dentro, la caja sigue. */
+function cronometrar(aviso, ...datos) {
+  try {
+    return cronometro?.[aviso]?.(...datos);
+  } catch {
+    return undefined;
+  }
+}
 /** Si el servidor no confirma en este tiempo, la escritura sigue en cola (sin conexión). */
 const ESPERA_CONFIRMACION_MS = 8000;
 
@@ -1199,6 +1212,7 @@ function calcular(ticket = estado.ticket) {
 function cambio() {
   if (estado.turno && estado.ticket) local.guardarTicket(estado.turno.caja, { ...estado.ticket, turno: estado.turno.id });
   pintarTicket();
+  cronometrar('ticketPintado');
 }
 
 // ---------------------------------------------------------------- pantalla del cliente
@@ -2931,6 +2945,7 @@ async function cobrarTicket() {
     const seguro = await confirmar({ titulo: tx('Ticket sin importe'), texto: tx('El total es $0.00. ¿Registrar el ticket así?'), aceptar: tx('Registrar') });
     if (!seguro) return;
   }
+  cronometrar('cobroConfirmado');
   await finalizarVenta(calculo, pagos);
 }
 
@@ -2981,6 +2996,7 @@ async function finalizarVenta(calculo, pagos) {
   if (guardada === false) {
     throw fallo(tx('No se pudo guardar el ticket en esta computadora. Cóbralo otra vez; si se repite, avisa a un administrador.'));
   }
+  cronometrar('cobroMarca', 'disco');
   promesa.catch((error) => {
     console.error(error);
     avisar(tx('El servidor rechazó el ticket {folio}: {error}. Avisa a un administrador.', { folio: venta.folio, error: mensajeDe(error) }), 'error', 0);
@@ -2992,6 +3008,7 @@ async function finalizarVenta(calculo, pagos) {
     local.guardarTicket(turno.caja, estado.ticket);
   }
   imprimirVenta(venta);
+  cronometrar('cobroTermina', venta.lineas.length);
   mostrarCobrado(venta);
   pintarTicket();
   pintarEntrada();
@@ -3128,7 +3145,10 @@ function eventosDeCobro(venta, ticket) {
 }
 
 function imprimirVenta(venta, { copia = false } = {}) {
-  imprimirSeguro(reciboVenta(venta, { tienda: estado.tienda, config: estado.config, copia }));
+  const recibo = reciboVenta(venta, { tienda: estado.tienda, config: estado.config, copia });
+  cronometrar('cobroMarca', 'recibo');
+  imprimirSeguro(recibo);
+  cronometrar('cobroMarca', 'impreso');
 }
 
 /**
@@ -3665,6 +3685,170 @@ function pantallaCompleta() {
   else document.documentElement.requestFullscreen?.().catch(() => avisar(tx('El navegador no permitió la pantalla completa.'), 'aviso'));
 }
 
+// ---------------------------------------------------------------- cronómetro (js/cronometro.js)
+
+const formatoFechaCrono = new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Una fila de la tabla: el tramo y sus tres tiempos (normal, lento, la peor). */
+function filaCrono(texto, serie, { clase = '' } = {}) {
+  const tiempo = cronometro.textoTiempo;
+  return h('tr', { class: clase || null },
+    h('th', { scope: 'row', text: texto }),
+    h('td', { text: serie ? tiempo(serie.normal) : '—' }),
+    h('td', { text: serie ? tiempo(serie.lento) : '—' }),
+    h('td', { text: serie ? tiempo(serie.peor) : '—' }));
+}
+
+/** Título de un grupo de filas, con cuántas medidas y de cuándo a cuándo. */
+function grupoCrono(titulo, grupo, cuantas) {
+  let detalle = tx('Todavía sin medidas');
+  if (grupo.veces) {
+    try {
+      detalle = tx('{cuantas} · del {desde} al {hasta}', { cuantas, desde: formatoFechaCrono.format(new Date(grupo.desde)), hasta: formatoFechaCrono.format(new Date(grupo.hasta)) });
+    } catch {
+      detalle = cuantas; // una fecha guardada que no se puede escribir: la tabla (y «Borrar medidas») se abren igual
+    }
+  }
+  return h('tr', { class: 'crono__grupo' }, h('th', { colspan: 4, scope: 'colgroup' }, h('strong', { text: titulo }), h('span', { text: detalle })));
+}
+
+function tablaCrono(r) {
+  const filas = [
+    grupoCrono(tx('Cobro: del pago registrado al recibo mandado a imprimir'), r.cobros, tx('Cobros medidos: {n}', { n: r.cobros.veces })),
+    filaCrono(tx('Guardar la venta en esta computadora'), r.cobros.guardar),
+    filaCrono(tx('Armar el recibo'), r.cobros.recibo),
+    filaCrono(tx('Mandar el recibo a imprimir'), r.cobros.imprimir),
+    filaCrono(tx('Total del cobro'), r.cobros.total, { clase: 'crono__total' }),
+    grupoCrono(tx('Códigos que entran directo: del Enter a verse en pantalla'), r.codigos, tx('Códigos medidos: {n}', { n: r.codigos.veces })),
+    filaCrono(tx('La caja: del Enter a la pantalla'), r.codigos.pantalla),
+    filaCrono(tx('El escáner: lo que tarda en escribir el código'), r.codigos.escaner),
+    grupoCrono(tx('Prueba del cajón (a mano)'), r.cajon, tx('Pruebas hechas: {n}', { n: r.cajon.veces })),
+    filaCrono(tx('De mandar a imprimir a que se abrió el cajón'), r.cajon.total, { clase: 'crono__total' }),
+    filaCrono(tx('De eso, lo que tardó en mandarse el recibo'), r.cajon.imprimir),
+  ];
+  return h('table', { class: 'crono' },
+    h('thead', null, h('tr', null,
+      h('th', { scope: 'col', text: `${estado.turno?.cajaNombre ?? ''}` }),
+      h('th', { scope: 'col', text: tx('Normal') }),
+      h('th', { scope: 'col', text: tx('Lento') }),
+      h('th', { scope: 'col', text: tx('La peor') }))),
+    h('tbody', null, filas));
+}
+
+/**
+ * Más → Cronómetro: lo que tarda esta computadora en cada cobro y cada código (lo mide
+ * js/cronometro.js, sin tocar la venta). Para verlo y mandarle una foto a quien da soporte.
+ */
+async function cronometroCaja() {
+  if (!cronometro) throw fallo(tx('El cronómetro no se cargó en esta caja. Con internet, cierra la ventana de la caja y vuelve a abrirla.'));
+  for (;;) {
+    const r = cronometro.resumenActual();
+    if (!r) throw fallo(tx('El cronómetro no se cargó en esta caja. Con internet, cierra la ventana de la caja y vuelve a abrirla.'));
+    const elegido = await abrirDialogo({
+      titulo: tx('Cronómetro'),
+      clase: 'dlg--ancho',
+      cuerpo: [
+        h('p', { class: 'dlg__nota', text: tx('Lo que tarda esta computadora, en segundos. Normal: la mitad de las veces tarda eso o menos. Lento: una de cada diez tarda más. Se mide solo; no cambia nada de la venta.') }),
+        tablaCrono(r),
+        h('p', { class: 'dlg__nota', text: tx('Después de mandar el recibo siguen Windows, la impresora y el cajón: eso la caja no lo ve. Para medirlo, usa «Probar el cajón».') }),
+      ],
+      botones: [
+        { texto: tx('Borrar medidas'), valor: 'borrar' },
+        { texto: tx('Probar el cajón'), valor: 'cajon' },
+        { texto: tx('Volver'), valor: null, principal: true },
+      ],
+    });
+    if (elegido === 'cajon') await probarCajon();
+    else if (elegido === 'borrar') {
+      const seguro = await confirmar({
+        titulo: tx('Borrar medidas'),
+        texto: tx('Se borran los tiempos guardados en esta computadora y se empieza a medir de nuevo. No se borra ninguna venta.'),
+        aceptar: tx('Borrar medidas'),
+      });
+      if (seguro) cronometro.borrar();
+    } else return undefined;
+  }
+}
+
+/**
+ * Lo que la caja no puede medir sola: cuánto pasa desde que manda a imprimir hasta que el
+ * cajón se abre. Imprime una copia del último ticket (la impresora abre el cajón; queda
+ * registrado como apertura de cajón, con su motivo) y la persona avisa cuando se abre.
+ */
+async function probarCajon() {
+  // El ticket recién cobrado o, con la caja recién recargada, el más reciente de los del turno.
+  const venta = estado.ultimaVenta
+    ?? estado.ventas.reduce((ultima, v) => (ultima === null || (milisDe(v.fecha) ?? 0) > (milisDe(ultima.fecha) ?? 0) ? v : ultima), null);
+  if (!venta) {
+    await informar({ titulo: tx('Probar el cajón'), texto: tx('La prueba imprime una copia del último ticket de este turno, y todavía no hay ninguno: cobra una venta y vuelve a probar.') });
+    return;
+  }
+  const seguro = await confirmar({
+    titulo: tx('Probar el cajón'),
+    texto: tx('Cierra el cajón. Se va a imprimir una copia del ticket {folio} y la impresora lo abrirá: queda registrado como apertura de cajón. En cuanto veas que el cajón se abre, pulsa la barra espaciadora.', { folio: venta.folio }),
+    aceptar: tx('Empezar'),
+  });
+  if (!seguro) return;
+  let mandado = false;
+  let cerrado = false;
+  let avisado = false;
+  let medida = null;
+  const yaSeAbrio = h('button', { type: 'button', class: 'btn btn--grande btn--exito crono__abrio', text: tx('Ya se abrió (barra espaciadora)') });
+  await abrirDialogo({
+    titulo: tx('Probar el cajón'),
+    cuerpo: [h('p', { class: 'dlg__texto', text: tx('Pulsa la barra espaciadora en cuanto se abra el cajón.') }), yaSeAbrio],
+    botones: [{ texto: tx('Cancelar la prueba'), valor: null, cerrar: true }],
+    alAbrir: (ctx) => {
+      const seAbrio = (e) => {
+        if (!mandado || cerrado) return;
+        cerrado = true;
+        avisado = true;
+        medida = cronometrar('pruebaTermina', e) ?? null;
+        ctx.cerrar('abierto');
+      };
+      // En captura: la barra y el Enter son el aviso, no un clic en el botón que tenga el foco.
+      ctx.dialogo.addEventListener('keydown', (e) => {
+        if (e.key !== ' ' && e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return; // una tecla que se quedó apretada (el Enter de «Empezar») no es el aviso
+        seAbrio(e);
+      }, true);
+      yaSeAbrio.addEventListener('click', seAbrio);
+      yaSeAbrio.focus();
+      // Primero se pinta esta ventana; luego se manda a imprimir (el navegador se queda en espera mientras tanto).
+      setTimeout(() => {
+        if (cerrado) return;
+        try {
+          cronometrar('pruebaEmpieza');
+          imprimirVenta(venta, { copia: true });
+          cronometrar('pruebaImpresa');
+          registrarAperturaPorImpresion(tEs('Prueba del cajón (copia del ticket {folio})', { folio: venta.folio }));
+          mandado = true;
+        } catch (error) {
+          console.error(error);
+          ctx.cerrar(null);
+          avisar(tx('No se pudo imprimir. Revisa la impresora.'), 'error');
+        }
+      }, 300);
+    },
+  });
+  cerrado = true;
+  if (!medida) {
+    cronometrar('pruebaCancelada');
+    if (avisado) await informar({ titulo: tx('Probar el cajón'), texto: tx('No se pudo tomar la medida (pasó más de un minuto). Repite la prueba.') });
+    return;
+  }
+  const tiempo = cronometro.textoTiempo;
+  await informar({
+    titulo: tx('Probar el cajón'),
+    texto: tx('De mandar a imprimir a que avisaste que se abrió el cajón: {total}.', { total: tiempo(medida.total) }),
+    nota: tx('De ese tiempo, {imprimir} fue mandar el recibo desde la caja. El resto ({resto}) es de Windows, la impresora y el cajón, más lo que tardaste en pulsar (unas dos décimas de segundo).', {
+      imprimir: tiempo(medida.imprimir), resto: tiempo(Math.max(0, medida.total - medida.imprimir)),
+    }),
+  });
+}
+
 const MENU_MAS = [
   { valor: 'reimprimir', texto: tx('Reimprimir último ticket'), icono: 'imprimir' },
   { valor: 'tickets', texto: tx('Tickets del turno'), icono: 'buscar' },
@@ -3679,6 +3863,7 @@ const MENU_MAS = [
   { valor: 'cliente', texto: tc('menu', 'Pantalla del cliente'), icono: 'pantalla' },
   { valor: 'pantalla', texto: tx('Pantalla completa'), icono: 'flecha' },
   { valor: 'ayuda', texto: tx('Atajos de teclado'), icono: 'etiqueta' },
+  { valor: 'cronometro', texto: tx('Cronómetro'), icono: 'reloj' },
 ];
 
 async function menuMas() {
@@ -3718,6 +3903,7 @@ async function menuMas() {
     case 'cliente': return pantallaDelCliente();
     case 'pantalla': return pantallaCompleta();
     case 'ayuda': return ayuda();
+    case 'cronometro': return cronometroCaja();
     default: return undefined;
   }
 }
@@ -3859,6 +4045,7 @@ function alTeclear(e) {
     if (/^F\d{1,2}$/.test(e.key) && e.key !== 'F11' && e.key !== 'F12') e.preventDefault();
     return;
   }
+  cronometrar('tecla', e);
   const tecla = e.key;
   if (TECLAS_FUNCION[tecla]) {
     e.preventDefault();

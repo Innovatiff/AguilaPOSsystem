@@ -116,6 +116,7 @@ const CASCARA = [
   'js/code128.js',
   'js/config-pos.js',
   'js/consulta.js',
+  'js/cronometro.js',
   'js/csv.js',
   'js/cuenta.js',
   'js/cuentas.js',

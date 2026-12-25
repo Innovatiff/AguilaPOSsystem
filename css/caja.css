@@ -2076,6 +2076,65 @@ dialog.dlg--pantalla .bloqueo {
   opacity: 0.8;
 }
 
+/* Más → Cronómetro: lo que tarda esta computadora (js/cronometro.js). Pensada para fotografiarla. */
+.crono {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.crono th,
+.crono td {
+  padding: 5px 10px;
+  border-bottom: 1px solid #eef1f4;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.crono th:first-child {
+  text-align: left;
+  font-weight: 500;
+  white-space: normal;
+}
+
+.crono thead th {
+  color: var(--pos-suave);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.crono .crono__grupo th {
+  padding-top: 8px;
+  background: #f6f8fa;
+}
+
+.crono__grupo strong {
+  display: block;
+  font-weight: 700;
+}
+
+.crono__grupo span {
+  display: block;
+  color: var(--pos-suave);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.crono .crono__total th,
+.crono .crono__total td {
+  font-weight: 700;
+}
+
+.crono__abrio {
+  width: 100%;
+  min-height: 96px;
+  margin-top: 14px;
+  font-size: 22px;
+}
+
 /* La caja perdió el teclado (otra ventana lo tiene): lo escaneado no llegaría. */
 .aviso-teclado {
   position: fixed;
