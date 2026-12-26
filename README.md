@@ -25,7 +25,7 @@ Five apps share the site, the data and the service worker:
 | `transacciones.html`, `js/bo-transacciones.js` | every completed, voided (cancelled ticket) or returned transaction of a date range: filters (associate, register, status, audit flags, payment method), search by receipt number or item name (or scan the receipt), receipt with reprint and its audit history, CSV. `ventas.html` redirects here |
 | `inventario.html`, `js/pantalla-inventario.js`, `js/inventario.js`, `js/recepciones.js`, `js/existencias.js` | **Ajuste rápido**: scan or type a product and count how many there are in the store and in the warehouse (boxes × pieces per box + loose), expiry date and country of origin; the stock table per store (now in the store and in the warehouse: last count minus register sales, plus deliveries; total, expiry, origin, last count) with CSV. Receive deliveries (scan or search products, pieces or kg, supplier, invoice) and see what came in: per product (how much, in how many deliveries, last one, suppliers) and per delivery; admins can void a delivery; CSV. Also in the Catálogo app as **Recibir mercancía** |
 | `turnos.html`, `js/bo-turnos.js` | open shifts now and shifts of a period: hours, sales, expected/counted cash, over/short; shift detail with its Z (or X) report, verification against the sales, admin close |
-| `reportes.html`, `js/bo-reportes.js` | reports of a period from the shift summaries: totals, tax, by day, payment methods, by person (hours), by register, top products, department sales, control counters; print and CSV |
+| `reportes.html`, `js/bo-reportes.js`, `js/reporte-impreso.js`, `css/reporte-impreso.css` | reports of a period from the shift summaries: totals, tax, by day, payment methods, by person (hours), by register, top products, department sales, control counters; CSV, and a printed sheet designed for paper (see **Reportes** below) |
 | `telefono/`, `js/tel-*.js`, `css/telefono.css`, `js/i18n/en-telefono.js` | the admin phone app (one page): sign-in, bottom tabs, screens and sheets that follow the phone's back button; it reads and writes through the same data modules as the pages above |
 | `gestion/cajas.html`, `gestion/configuracion.html`, `gestion/tiendas.html`, `gestion/empleados.html`, `gestion/datos.html` | registers, POS settings, stores (receipt header), employees (email, PIN, Catálogo permission), CSV import/export |
 | `solicitudes.html`, `js/gestion-solicitudes.js`, `js/solicitudes.js` | requests from the Catálogo app and the registers: add a product (the admin sets price and tax class) or remove one; requests for the same barcode are resolved together; badge with the pending count in the sidebar |
@@ -91,7 +91,16 @@ Against the emulators instead of the real project: `npm run emuladores`, and in
   the drawer test prints a copy, records the drawer opening and times the
   space bar; and with the stopwatch file missing from the server the register
   still opens, sells and prints), `backoffice` (dashboard,
-  journal, shifts, reports, registers, settings), `idioma` (the whole register
+  journal, shifts, reports, registers, settings), `reporte` (the printed
+  report over a seeded store week of some 3,000 tickets, printed to a real
+  PDF: every figure of the front page against the tickets added up one by one,
+  every table adds up to its total, the front page takes exactly one letter
+  sheet for a day, a week, two weeks, a month and an empty period, the brand
+  orange reaches the paper without "Background graphics", the tables of the
+  following pages say what the screen says, English, a register filter, the
+  screen's warnings carried onto the sheet, the screen itself unchanged, and
+  with the sheet's stylesheet or module missing the report still opens and
+  prints the way it looks on screen), `idioma` (the whole register
   in English: receipts, X and Z reports, switching language mid-sale, the
   customer display following the register, live activity read in English),
   `codigos` (the barcode sheet: every printed code read back, one letter page
@@ -283,6 +292,32 @@ A sidebar (folding into a menu button on narrow screens) groups the pages:
   control counters (voided lines, cancelled tickets, discounts, price changes,
   approvals, drawer openings, cash drops, payouts). Print or CSV. Shifts still
   open are listed and join the report when they close.
+
+  **Imprimir** does not print the screen: it prints a sheet made for paper
+  (`js/reporte-impreso.js`, `css/reporte-impreso.css`; letter, brand orange),
+  and the screen stays as it is. The first page is the summary of the period
+  on one sheet: the store, the title (daily, weekly, monthly or plain "sales
+  report", by the length of the period) and its dates, one sentence with what
+  was sold and how it was paid, four tiles (total with tax, net sales, the
+  tax rate applied to the whole total, average sale before tax), how the total
+  adds up, payment methods with their share, sales by day with bars (by hour
+  for a single day, by week from 15 days on, by month past 98 days), sales by
+  person, corrections (voided lines, cancelled tickets, returns) and the notes
+  that explain the figures (the tax collected against the "rate of the total"
+  tile, cash rounding, an open shift, a computer in the wrong time zone). The
+  following pages repeat the tables the owner asked to keep, read from the
+  screen so paper and screen never disagree: taxes, by register, top
+  products, open-price sales by department and the control counters. The
+  per-person table with hours, average and cash over/short stays on the
+  screen (and in the CSV); on paper the front page carries the per-person
+  summary.
+  Every table adds up exactly (integer cents; shares by largest remainder).
+  The front page measures itself before printing and tightens its spacing
+  just enough to stay on one sheet. Two things the old register's report had
+  are not here because the POS does not store them: the number of payments
+  per payment type, and sales by department for every product (only
+  open-price sales carry a department; the rest would need a department on
+  each product, which is a change to the product schema).
 - **Catálogo**: Productos, Solicitudes, Captura rápida, Etiquetas, **Hoja de
   códigos** (see [Barcode sheet](#barcode-sheet-for-the-register-hoja-de-códigos)), Prueba de
   etiquetas, Importar / exportar (see below), **Empacados en tienda** (see the
@@ -1396,9 +1431,11 @@ some from its previous copy (the next load fixes it; the copy is refreshed in
 the background). A change must not turn that into an app that does not open:
 a new file must not be required by a page that can still be served old, and a
 new export must not be imported *by name* by a file that may arrive first
-(`js/tel-idioma.js` imports `js/idioma.js` whole for that reason, and
+(`js/tel-idioma.js` imports `js/idioma.js` whole for that reason,
 `js/caja.js` loads `js/cronometro.js` with `import()` so the register never
-depends on it).
+depends on it, and `js/bo-reportes.js` loads `js/reporte-impreso.js` the same
+way: without that file or its stylesheet the report prints the way it looks
+on screen).
 
 ## Updating the vendored barcode decoder
 
@@ -1462,6 +1499,15 @@ it with a real ruler:
 The Windows test page is laid out for office paper: on a 58 mm roll its long
 lines (computer name, file paths) are always cut, even when everything is
 right, so judge by the test receipt.
+
+**Reports** (Reportes → Imprimir): office printer or "Save as PDF", letter
+paper. The page sets portrait itself (Chrome's Layout option is not offered).
+In Chrome leave Margins and Scale on Default: the sheet sets its own margins
+(`@page` in `css/reporte-impreso.css`, 12 mm top, 15 mm sides, 11 mm bottom)
+and is measured for them; with other margins or another scale the front page
+can spill onto a second sheet. The orange tile, the bars and
+the tinted boxes print without ticking "Background graphics". The sheet has no
+web font: it prints with the computer's system font (Segoe UI on Windows).
 
 ### Direct printing, no dialog
 

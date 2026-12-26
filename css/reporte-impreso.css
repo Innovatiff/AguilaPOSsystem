@@ -1,0 +1,397 @@
+/* Hoja impresa del reporte (reportes.html): lo que sale en papel al imprimir.
+   La arma js/reporte-impreso.js dentro de <main>, oculta (atributo hidden): en
+   pantalla la página se ve igual que siempre. Al imprimir, si <main> lleva
+   .reporte--con-hoja (la hoja está lista), sale la hoja en lugar de la pantalla;
+   sin esa marca, o sin este archivo, el reporte se imprime como se ve.
+
+   Los estilos de la hoja valen siempre, no solo al imprimir, para poder medirla
+   antes (.hoja-reporte--midiendo): así la primera hoja se aprieta lo necesario
+   (--hr-aire) para caber en una sola. */
+
+/* Papel carta, en vertical (la hoja está pensada así: que no salga acostada porque
+   la última impresión de esa computadora lo fue), con estos márgenes.
+   .hoja-reporte__regla y .hoja-reporte--midiendo repiten la cuenta (alto y ancho que
+   quedan): si cambian los márgenes, cambian. */
+@page {
+  size: portrait;
+  margin: 12mm 15mm 11mm;
+}
+
+.hoja-reporte {
+  --hr-marca: #e8791d;        /* el naranja de la marca: recuadro principal y barras */
+  --hr-marca-texto: #c4620f;  /* el naranja oscuro: títulos y líneas (se lee sobre blanco) */
+  --hr-tinte: #fbf1e6;        /* fondo suave de recuadros y notas */
+  --hr-tinta: #1d2126;
+  --hr-suave: #5a626d;
+  --hr-letra: 10pt;
+  --hr-fila: 2.2pt;           /* aire arriba y abajo de cada renglón de tabla */
+  --hr-bloque: 15pt;          /* separación entre bloques */
+  color: var(--hr-tinta);
+  font-size: var(--hr-letra);
+  line-height: 1.3;
+  /* Los fondos (recuadros, barras) salen aunque no se marque «Gráficos de fondo» al imprimir. */
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.hoja-reporte p,
+.hoja-reporte h2,
+.hoja-reporte h3 {
+  margin: 0;
+}
+
+/* Alto útil de una hoja carta: sirve solo para medir. */
+.hoja-reporte__regla {
+  position: absolute;
+  width: 0;
+  height: calc(11in - 12mm - 11mm);
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------- primera hoja */
+/* Ocupa la hoja entera para que la fuente quede al pie; lo demás empieza en la siguiente.
+   --hr-aire va de 1 (espacio normal) a 0 (lo más apretado): con muchos renglones (muchos días
+   o mucha gente) js/reporte-impreso.js lo baja lo justo para que todo quepa en la hoja. */
+.hoja-reporte__portada {
+  --hr-aire: 1;
+  --hr-letra: calc(8.6pt + 1.4pt * var(--hr-aire));
+  --hr-fila: calc(0.5pt + 2.5pt * var(--hr-aire));
+  --hr-bloque: calc(6pt + 13pt * var(--hr-aire));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  /* Al imprimir, 100vh es el alto útil de la hoja; el tope (el de papel carta) es por si un
+     navegador lo midiera con la ventana: así la primera hoja nunca pide más que una hoja. */
+  min-height: min(100vh, calc(11in - 12mm - 11mm));
+  font-size: var(--hr-letra);
+  break-after: page;
+  page-break-after: always;
+}
+
+.hoja-reporte__marca {
+  color: var(--hr-marca-texto);
+  font-size: 0.85em;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hoja-reporte__titular {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.3em 1.8em;
+  flex-wrap: wrap;
+  margin-top: 0.1em;
+}
+
+.hoja-reporte__titulo {
+  color: var(--hr-tinta);
+  font-size: 2.2em;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.hoja-reporte__periodo {
+  font-size: 1.15em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hoja-reporte__frase {
+  margin-top: 0.4em !important;
+  font-size: 1.05em;
+}
+
+.hoja-reporte__aviso {
+  margin-top: 0.6em !important;
+  padding: 0.45em 0.9em;
+  border-left: 3pt solid var(--hr-marca);
+  background: var(--hr-tinte);
+  font-size: 0.95em;
+  font-weight: 600;
+}
+
+.hoja-reporte__fichas {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.9em;
+  margin-top: calc(var(--hr-bloque) * 0.8);
+}
+
+.hoja-reporte__ficha {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.35em;
+  min-width: 0;
+  padding: 0.8em 1em 0.85em;
+  border-radius: 4pt;
+  background: var(--hr-tinte);
+  break-inside: avoid;
+}
+
+.hoja-reporte__ficha span {
+  color: var(--hr-suave);
+  font-size: 0.88em;
+  line-height: 1.2;
+}
+
+.hoja-reporte__ficha strong {
+  font-size: 1.42em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.hoja-reporte__ficha--heroe {
+  background: var(--hr-marca);
+  color: #fff;
+}
+
+.hoja-reporte__ficha--heroe span {
+  color: #fff;
+  font-weight: 700;
+}
+
+/* ---------------------------------------------------------- tablas */
+.hoja-reporte__dos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 0 2.6em;
+  margin-top: var(--hr-bloque);
+}
+
+.hoja-reporte__bloque,
+.hoja-reporte__detalle > .hoja-reporte__tabla,
+.hoja-reporte__detalle > .hoja-reporte__vacia,
+.hoja-reporte__control {
+  margin-top: var(--hr-bloque);
+}
+
+.hoja-reporte__tabla {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+/* El título de la sección va en el renglón de los rótulos, sobre la línea naranja. */
+.hoja-reporte__tabla th {
+  padding: 0 0 0.3em 1em;
+  border-bottom: 0.9pt solid var(--hr-marca-texto);
+  color: var(--hr-suave);
+  font-size: 0.88em;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.hoja-reporte__tabla th.hoja-reporte__seccion,
+.hoja-reporte__seccion--suelta {
+  padding-left: 0;
+  color: var(--hr-marca-texto);
+  font-size: 1.2em;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.hoja-reporte__seccion-nota {
+  margin-left: 0.9em;
+  color: var(--hr-suave);
+  font-size: 0.73em; /* de 1.2em: queda como los rótulos */
+  font-weight: 400;
+}
+
+.hoja-reporte__seccion--suelta {
+  padding-bottom: 0.25em;
+  border-bottom: 0.9pt solid var(--hr-marca-texto);
+}
+
+.hoja-reporte__tabla td {
+  padding: var(--hr-fila) 0 var(--hr-fila) 1em;
+  vertical-align: top;
+}
+
+.hoja-reporte__tabla tbody tr:first-child td {
+  padding-top: calc(var(--hr-fila) + 2pt);
+}
+
+.hoja-reporte__tabla td:first-child {
+  padding-left: 0;
+}
+
+.hoja-reporte__tabla .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hoja-reporte__tabla tr {
+  break-inside: avoid;
+}
+
+/* El renglón del total: en negritas, con su línea arriba. */
+.hoja-reporte__tabla tr.hoja-reporte__total td {
+  border-top: 0.75pt solid var(--hr-tinta);
+  font-weight: 700;
+}
+
+.hoja-reporte__tabla tr.hoja-reporte__fuerte td {
+  font-weight: 700;
+}
+
+.hoja-reporte__tabla--suma,
+.hoja-reporte__tabla--pagos,
+.hoja-reporte__tabla--personas,
+.hoja-reporte__tabla--correcciones,
+.hoja-reporte__tabla--cajas,
+.hoja-reporte__tabla--impuestos,
+.hoja-reporte__tabla--deptos,
+.hoja-reporte__bloque,
+.hoja-reporte__control,
+.hoja-reporte__notas,
+.hoja-reporte__vacia {
+  break-inside: avoid;
+}
+
+/* Barras: el largo acompaña al monto, que va escrito en su columna. */
+.hoja-reporte__tabla--barras {
+  table-layout: fixed;
+}
+
+.hoja-reporte__tabla--periodo th:nth-child(1) { width: 26%; }
+.hoja-reporte__tabla--periodo th:nth-child(2) { width: 10%; }
+.hoja-reporte__tabla--periodo th:nth-child(3) { width: 17%; }
+.hoja-reporte__tabla--periodo th:nth-child(5) { width: 9%; }
+
+.hoja-reporte__tabla--deptos th:nth-child(1) { width: 42%; }
+.hoja-reporte__tabla--deptos th:nth-child(2) { width: 11%; }
+.hoja-reporte__tabla--deptos th:nth-child(3) { width: 17%; }
+
+.hoja-reporte__tabla td.hoja-reporte__celda-barra {
+  padding-left: 1.8em;
+  vertical-align: middle;
+}
+
+.hoja-reporte__barra {
+  display: block;
+  min-width: 1pt;
+  height: 0.82em;
+  background: var(--hr-marca);
+}
+
+.hoja-reporte__nota {
+  margin-top: 0.45em !important;
+  color: var(--hr-suave);
+  font-size: 0.88em;
+}
+
+.hoja-reporte__secundario {
+  margin-left: 0.7em;
+  color: var(--hr-suave);
+  font-size: 0.88em;
+}
+
+.hoja-reporte__codigo {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.hoja-reporte__tabla--productos td:first-child {
+  width: 1.9em;
+  color: var(--hr-suave);
+}
+
+/* ---------------------------------------------------------- notas y pie */
+.hoja-reporte__notas {
+  display: grid;
+  grid-template-columns: 7.6em minmax(0, 1fr);
+  gap: 0.3em 1.2em;
+  margin-top: var(--hr-bloque);
+  padding: 0.75em 1.1em 0.8em;
+  border-radius: 4pt;
+  background: var(--hr-tinte);
+  font-size: 0.95em;
+}
+
+.hoja-reporte__notas strong {
+  color: var(--hr-marca-texto);
+}
+
+.hoja-reporte__notas div {
+  display: grid;
+  gap: 0.2em;
+}
+
+.hoja-reporte__pie {
+  margin-top: auto;
+  padding-top: 1em;
+  color: var(--hr-suave);
+  font-size: 0.82em;
+}
+
+/* ---------------------------------------------------------- hojas siguientes */
+.hoja-reporte__detalle > :first-child {
+  margin-top: 0;
+}
+
+.hoja-reporte__datos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8em;
+  margin-top: 0.8em;
+}
+
+.hoja-reporte__dato {
+  display: grid;
+  gap: 0.15em;
+  align-content: start;
+  padding: 0.7em 0.9em;
+  border-radius: 4pt;
+  background: var(--hr-tinte);
+  break-inside: avoid;
+}
+
+.hoja-reporte__dato-rotulo,
+.hoja-reporte__dato small {
+  color: var(--hr-suave);
+  font-size: 0.88em;
+}
+
+.hoja-reporte__dato strong {
+  font-size: 1.2em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------- medir sin mostrar */
+/* Fuera de la vista y con el ancho útil del papel carta, menos un 3 %: al imprimir, las letras
+   pueden medir un poco distinto que en pantalla (en Windows sobre todo) y un texto que aquí cabe
+   justo en un renglón podría ocupar dos. Medida más angosta, lo que cabe aquí cabe en el papel.
+   Gana a [hidden] de base.css por ser más específica. */
+.hoja-reporte--midiendo[hidden] {
+  display: block !important;
+  position: absolute;
+  top: 0;
+  left: -300vw;
+  width: calc((8.5in - 30mm) * 0.97);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.hoja-reporte--midiendo .hoja-reporte__portada {
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------- al imprimir */
+@media print {
+  /* La hoja sustituye a la pantalla. */
+  .reporte--con-hoja > :not(.hoja-reporte) {
+    display: none !important;
+  }
+
+  .reporte--con-hoja > .hoja-reporte[hidden] {
+    display: block !important;
+  }
+}

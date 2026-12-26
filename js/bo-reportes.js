@@ -46,6 +46,25 @@ $('contenido').hidden = false;
 
 const grafica = graficaColumnas($('grafica-dias'), { descripcion: t('Ventas por día del periodo'), formatoValor: (c) => dinero(c) });
 
+// La hoja que sale en papel la arma js/reporte-impreso.js con lo último pintado. Se carga aparte y
+// sin esperarla: si ese archivo no llega (o falla), la página abre igual y el reporte se imprime
+// como se ve en pantalla.
+let hojaImpresa = null;
+let datosHoja = null;
+function pintarHoja() {
+  if (!hojaImpresa) return;
+  try {
+    if (datosHoja && hojaImpresa.pintarReporteImpreso($('contenido'), { ...datosHoja, tiendas: tiendas.map((tienda) => tienda.nombre), ahora: new Date() })) return;
+  } catch { /* sin hoja: sigue abajo */ }
+  $('contenido').classList.remove('reporte--con-hoja'); // lo pintado no quedó completo o la hoja falló: se imprime la pantalla
+}
+import('./reporte-impreso.js').then((modulo) => {
+  hojaImpresa = modulo;
+  pintarHoja();
+}).catch(() => {});
+// Al imprimir se rehace: la hora de impresión y los avisos de la pantalla salen al día.
+window.addEventListener('beforeprint', pintarHoja);
+
 /** Fecha larga dentro de una frase: en español en minúsculas («del lunes, 2 de noviembre…»); en inglés, con sus mayúsculas. */
 const fechaEnFrase = (dia) => (enIngles() ? fechaLarga(dia) : fechaLarga(dia).toLowerCase());
 
@@ -109,6 +128,7 @@ function fila(...celdas) {
 const td = (texto, num = false) => h('td', { class: num ? 'num' : null, text: texto });
 
 function pintar() {
+  datosHoja = null; // la hoja impresa vale cuando esta pintada termina
   calculo = calcular();
   const { cerrados, abiertos, total: r, porDia, porPersona, porCaja, faltantes, sobrantes } = calculo;
   $('reporte-periodo').textContent = desde === hasta ? fechaLarga(desde) : t('Del {desde} al {hasta}', { desde: fechaEnFrase(desde), hasta: fechaEnFrase(hasta) });
@@ -213,6 +233,20 @@ function pintar() {
     dato(t('Retiros a caja fuerte'), dinero(r.efectivo.retirosCentavos)),
     dato(t('Pagos desde caja'), dinero(r.efectivo.pagosCentavos)),
     dato(t('Turnos cerrados por un admin'), String(cerrados.filter((tu) => tu.cierreForzado).length)));
+
+  // Hoja impresa: el resumen sale del mismo cálculo y las tablas se leen de lo recién pintado.
+  const elegido = (select) => (select.value ? select.selectedOptions[0]?.textContent ?? '' : '');
+  datosHoja = {
+    calculo,
+    config,
+    desde,
+    hasta,
+    tienda: elegido($('f-tienda')),
+    caja: elegido($('f-caja')),
+    netosDepartamento: deptos.map(([, d]) => d.netoCentavos),
+    secciones: { impuestos: $('lista-impuestos'), cajas: $('tabla-cajas'), productos: $('tabla-productos'), departamentos: $('tabla-deptos'), control: $('datos-control') },
+  };
+  pintarHoja();
 }
 
 /** Cada carga lleva su número: si mientras tanto se pidió otro periodo, la respuesta vieja se descarta. */
