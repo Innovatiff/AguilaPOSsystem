@@ -291,7 +291,11 @@ A sidebar (folding into a menu button on narrow screens) groups the pages:
   over/short), per register, top products, department (open-price) sales and
   control counters (voided lines, cancelled tickets, discounts, price changes,
   approvals, drawer openings, cash drops, payouts). Print or CSV. Shifts still
-  open are listed and join the report when they close.
+  open are listed and join the report when they close. The count of sale
+  tickets is labelled **Tickets/clientes** ("Tickets/customers" in English) on
+  the screen, in the CSV, on the printed sheet and in the phone app's
+  Reportes: the manager reads it as the customers served in the period (one
+  paid sale is one customer; returns and cancelled tickets are not in it).
 
   **Imprimir** does not print the screen: it prints a sheet made for paper
   (`js/reporte-impreso.js`, `css/reporte-impreso.css`; letter, brand orange),

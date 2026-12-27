@@ -118,7 +118,7 @@ function pantallaReportes() {
         const kpis = h('div', { class: 'kpis', dataset: { zona: 'kpis' } },
           kpi(t('Total vendido'), dinero(r.totalCentavos), t('{turnos} · con {impuesto}', { turnos: c.cerrados.length === 1 ? t('1 turno cerrado') : t('{n} turnos cerrados', { n: c.cerrados.length }), impuesto: config.impuestoNombre }), { ancho: true, nombre: 'total' }),
           kpi(t('Ventas netas'), dinero(ventasNetas(r)), t('Sin impuesto'), { nombre: 'netas' }),
-          kpi(t('Tickets'), r.ventas.toLocaleString('en-CA'), articulosS(r.articulos), { nombre: 'tickets' }),
+          kpi(t('Tickets/clientes'), r.ventas.toLocaleString('en-CA'), articulosS(r.articulos), { nombre: 'tickets' }),
           kpi(t('Promedio'), r.ventas ? dinero(promedioDe(r)) : '—', t('por ticket'), { nombre: 'promedio' }),
           kpi(t('Descuentos'), dinero(r.descuentosCentavos), '', { nombre: 'descuentos' }));
 
@@ -140,7 +140,7 @@ function pantallaReportes() {
           secDias = seccion(t('Ventas por día'), { nombre: 'dias' }, h('div', { class: 'tj' }, grafica.elemento,
             h('details', { class: 'desplegable' }, h('summary', { text: t('Ver como tabla') }),
               h('table', { class: 'tabla-datos' },
-                h('thead', null, h('tr', null, h('th', { text: t('Día') }), h('th', { class: 'num', text: t('Tickets') }), h('th', { class: 'num', text: t('Total') }))),
+                h('thead', null, h('tr', null, h('th', { text: t('Día') }), h('th', { class: 'num', text: t('Tickets/clientes') }), h('th', { class: 'num', text: t('Total') }))),
                 h('tbody', null, dias.filter((d) => porDia.has(d)).map((d) => h('tr', null,
                   h('td', { text: fechaCorta(d) }),
                   h('td', { class: 'num', text: String(porDia.get(d).resumen.ventas) }),

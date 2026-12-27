@@ -155,9 +155,11 @@
 }
 
 /* ---------------------------------------------------------- tablas */
+/* Dos tablas lado a lado, a la mitad cada una; si a una no le cabe lo suyo en su mitad (un rótulo largo
+   como «Tickets/customers», montos de muchas cifras) toma lo que le falta de la otra en vez de salirse del papel. */
 .hoja-reporte__dos {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr);
   align-items: start;
   gap: 0 2.6em;
   margin-top: var(--hr-bloque);
@@ -261,8 +263,8 @@
 }
 
 .hoja-reporte__tabla--periodo th:nth-child(1) { width: 26%; }
-.hoja-reporte__tabla--periodo th:nth-child(2) { width: 10%; }
-.hoja-reporte__tabla--periodo th:nth-child(3) { width: 17%; }
+.hoja-reporte__tabla--periodo th:nth-child(2) { width: 17%; } /* cabe «Tickets/customers» en un renglón, también con la letra más grande */
+.hoja-reporte__tabla--periodo th:nth-child(3) { width: 16%; }
 .hoja-reporte__tabla--periodo th:nth-child(5) { width: 9%; }
 
 .hoja-reporte__tabla--deptos th:nth-child(1) { width: 42%; }

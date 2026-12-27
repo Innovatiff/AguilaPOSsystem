@@ -639,6 +639,11 @@ async function retenerEscrituras(page) {
   `${await textoDe(page, '[data-pantalla="reportes"] [data-kpi="total"]')} (esperado ${dinero(totalSemana)})`);
   const secciones = await page.$$eval('[data-pantalla="reportes"] [data-seccion]', (ss) => ss.map((x) => x.dataset.seccion));
   v.ok('Reportes: ventas por día, formas de pago, personas, cajas, productos, departamentos, impuestos y control', ['dias', 'pagos', 'personas', 'cajas', 'productos', 'impuestos', 'control'].every((s) => secciones.includes(s)), secciones.join());
+  // Cada ticket de venta es un cliente atendido: así va rotulado el conteo del periodo (la tabla va plegada, pero está).
+  const encabezadoDias = (await textosDe(page, '[data-pantalla="reportes"] [data-seccion="dias"] table thead th')).join('|');
+  v.ok('Reportes: los tickets del periodo van rotulados «Tickets/clientes», en el recuadro y en la tabla por día',
+    (await textoDe(page, '[data-pantalla="reportes"] [data-kpi="tickets"] .kpi__rotulo')) === 'Tickets/clientes' && encabezadoDias === 'Día|Tickets/clientes|Total',
+    `${await textoDe(page, '[data-pantalla="reportes"] [data-kpi="tickets"]')} · ${encabezadoDias}`);
   v.ok('Reportes: cada persona con lo que vendió y su faltante', /Luis Ortega.*Faltante \$5\.00/.test(await textoDe(page, '[data-pantalla="reportes"] [data-seccion="personas"]')) && /María López.*Faltante \$2\.00/.test(await textoDe(page, '[data-pantalla="reportes"] [data-seccion="personas"]')),
     await textoDe(page, '[data-pantalla="reportes"] [data-seccion="personas"]'));
   await page.click('[data-pantalla="reportes"] .seg__op[data-valor="hoy"]');
@@ -662,6 +667,21 @@ async function retenerEscrituras(page) {
   v.ok('en inglés los avisos también salen traducidos', /\$7\.00 short across 2 of today’s shifts/.test(await textoDe(page, '[data-alerta="faltantes"]')), await textoDe(page, '[data-alerta="faltantes"]'));
   await page.screenshot({ path: `${c.SALIDA}/telefono-hoy-ingles.png` });
   await pestana(page, 'mas');
+  // En inglés el rótulo es más largo («Tickets/customers»): tiene que caber entero también en un teléfono de 320 px.
+  await page.click('[data-vista="mas"] [data-ir="reportes"]');
+  await page.waitForSelector('[data-pantalla="reportes"] [data-zona="kpis"] [data-kpi="tickets"]', { timeout: 30000 });
+  const tamanoTelefono = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: tamanoTelefono.height });
+  const rotuloAngosto = await page.evaluate(() => {
+    const rotulo = document.querySelector('[data-pantalla="reportes"] [data-kpi="tickets"] .kpi__rotulo');
+    const rango = document.createRange();
+    rango.selectNodeContents(rotulo);
+    return { texto: rotulo.textContent, ancho: Math.ceil(rango.getBoundingClientRect().width), cabe: rotulo.clientWidth };
+  });
+  await page.setViewportSize(tamanoTelefono);
+  v.ok('en inglés Reportes rotula los tickets «Tickets/customers», y el rótulo cabe entero en un teléfono de 320 px',
+    rotuloAngosto.texto === 'Tickets/customers' && rotuloAngosto.ancho > 0 && rotuloAngosto.ancho <= rotuloAngosto.cabe, JSON.stringify(rotuloAngosto));
+  await atras(page, '[data-pantalla="reportes"]');
   await page.click('[data-vista="mas"] [data-ir="idioma"]');
   await page.waitForSelector('[data-hoja="idioma"] [data-idioma="es"]');
   await Promise.all([page.waitForEvent('load'), page.click('[data-hoja="idioma"] [data-idioma="es"]')]);

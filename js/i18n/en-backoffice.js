@@ -53,6 +53,8 @@ export const BACKOFFICE = Object.freeze({
   'Todas las cajas, con impuesto': 'All registers, tax included',
   'Todas las cajas, con impuesto · {devuelto} devuelto': 'All registers, tax included · {devuelto} refunded',
   'Ticket promedio': 'Average ticket',
+  // En los reportes de un periodo los tickets de venta se cuentan como clientes (uno por ticket; las devoluciones y los cancelados no cuentan).
+  'Tickets/clientes': 'Tickets/customers',
   'HST cobrado': 'HST collected',
   '{impuesto} cobrado': '{impuesto} collected',
   'Ventas por hora': 'Sales by Hour',

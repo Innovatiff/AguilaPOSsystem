@@ -320,13 +320,13 @@ $('btn-exportar').addEventListener('click', () => {
     [t('Devoluciones (con impuesto)'), csvMonto(r.devolucionesCentavos)],
     ...METODOS_PAGO.map((m) => [nombreMetodo(m), csvMonto(r.porMetodo[m])]),
     [],
-    [t('Día'), t('Turnos'), t('Tickets'), t('Ventas netas'), t('Impuesto'), t('Total')],
+    [t('Día'), t('Turnos'), t('Tickets/clientes'), t('Ventas netas'), t('Impuesto'), t('Total')],
     ...porDia.sort((a, b) => a.clave.localeCompare(b.clave)).map((g) => [g.clave, g.turnos.length, g.resumen.ventas, csvMonto(ventasNetas(g.resumen)), csvMonto(g.resumen.impuestoCentavos), csvMonto(g.resumen.totalCentavos)]),
     [],
-    [t('Persona'), tc('persona', 'Código'), t('Turnos'), t('Horas'), t('Tickets'), t('Vendido'), t('Diferencia de efectivo')],
+    [t('Persona'), tc('persona', 'Código'), t('Turnos'), t('Horas'), t('Tickets/clientes'), t('Vendido'), t('Diferencia de efectivo')],
     ...porPersona.map((g) => [g.nombre, g.clave, g.turnos.length, (g.resumen.minutos / 60).toFixed(2), g.resumen.ventas, csvMonto(g.resumen.totalCentavos), csvMonto(g.diferencia)]),
     [],
-    [t('Caja'), t('Turnos'), t('Tickets'), t('Vendido')],
+    [t('Caja'), t('Turnos'), t('Tickets/clientes'), t('Vendido')],
     ...porCaja.map((g) => [g.nombre, g.turnos.length, g.resumen.ventas, csvMonto(g.resumen.totalCentavos)]),
   ];
   descargarCSV(t('reporte-{desde}-a-{hasta}.csv', { desde, hasta }), filas);

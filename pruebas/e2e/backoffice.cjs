@@ -384,6 +384,15 @@ async function sembrarTurno(m, { id, persona, cajaId, numeroCaja, cajaNombre, ab
   v.ok('por persona: María y Luis con horas y ventas', /María López[\s\S]*Luis Ortega|Luis Ortega[\s\S]*María López/.test(await page.textContent('#tabla-personas')) && /h \d\d min/.test(await page.textContent('#tabla-personas')));
   v.ok('impuestos para la contabilidad', /HST cobrado/.test(await page.textContent('#lista-impuestos')));
   v.ok('productos más vendidos', (await page.$$('#tabla-productos tbody tr')).length >= 4);
+  // Cada ticket de venta es un cliente atendido: el conteo del periodo va rotulado «Tickets/clientes», también en el CSV.
+  const rotuloTickets = c.texto(await page.textContent('.kpi:has(#k-tickets) .kpi__etiqueta'));
+  v.ok('los tickets de venta del periodo van rotulados «Tickets/clientes»',
+    rotuloTickets === 'Tickets/clientes' && Number((await page.textContent('#k-tickets')).replace(/,/g, '')) === turnosCerrados.reduce((acc, t) => acc + t.resumen.ventas, 0),
+    `${rotuloTickets} = ${await page.textContent('#k-tickets')}`);
+  const [csvReporte] = await Promise.all([page.waitForEvent('download'), page.click('#btn-exportar')]);
+  const rotulosEnCsv = (require('node:fs').readFileSync(await csvReporte.path(), 'utf8').match(/Tickets\/clientes/g) ?? []).length;
+  v.ok('exporta el reporte a CSV, con «Tickets/clientes» en sus tres tablas (por día, por persona y por caja)',
+    /^reporte-\d{4}-\d{2}-\d{2}-a-\d{4}-\d{2}-\d{2}\.csv$/.test(csvReporte.suggestedFilename()) && rotulosEnCsv === 3, `${csvReporte.suggestedFilename()} · ${rotulosEnCsv}`);
   await page.screenshot({ path: `${c.SALIDA}/bo-reportes.png`, fullPage: true });
   await page.click('#btn-imprimir');
   v.ok('el reporte se imprime como página', (await ultimaImpresion()) === 'PAGINA');

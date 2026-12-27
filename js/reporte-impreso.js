@@ -437,7 +437,7 @@ function portada(m, avisos, ahora) {
       tabla({
         titulo: m.periodo.titulo,
         clase: `${CLASE}__tabla--barras ${CLASE}__tabla--periodo`,
-        columnas: [{ texto: t('Tickets'), clase: num }, { texto: t('Vendido'), clase: num }, { texto: '', clase: `${CLASE}__celda-barra` }, { texto: t('Parte'), clase: num }],
+        columnas: [{ texto: t('Tickets/clientes'), clase: num }, { texto: t('Vendido'), clase: num }, { texto: '', clase: `${CLASE}__celda-barra` }, { texto: t('Parte'), clase: num }],
         filas: [
           ...m.periodo.filas.map((f) => ({ celdas: [td(f.etiqueta), td(numero(f.tickets), num), td(f.monto, num), celdaBarra(f.barra), td(f.parte, num)] })),
           { clase: total, celdas: [td(t('Total')), td(numero(m.periodo.tickets), num), td(dinero(m.periodo.totalCentavos), num), celdaBarra(0), td('', num)] },
@@ -448,7 +448,7 @@ function portada(m, avisos, ahora) {
       tabla({
         titulo: t('Ventas por persona'),
         clase: `${CLASE}__tabla--personas`,
-        columnas: [{ texto: t('Tickets'), clase: num }, { texto: t('Vendido'), clase: num }],
+        columnas: [{ texto: t('Tickets/clientes'), clase: num }, { texto: t('Vendido'), clase: num }],
         filas: [
           ...m.personas.filas.map((f) => ({ celdas: [td(f.nombre), td(numero(f.tickets), num), td(f.monto, num)] })),
           { clase: total, celdas: [td(t('Total')), td(numero(m.personas.tickets), num), td(dinero(m.personas.totalCentavos), num)] },

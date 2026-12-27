@@ -344,7 +344,7 @@ async function volverAPantalla(page) {
   const diasEsperados = [...e.porDia.values()].sort((a, b) => a.clave.localeCompare(b.clave));
   const tramosSemana = tramosBien(h.tramos, e.total, e.tickets);
   v.ok('«Ventas por día»: los siete días con sus tickets y lo vendido, como los tickets',
-    h.tramos.titulo === 'Ventas por día' && JSON.stringify(h.tramos.columnas) === JSON.stringify(['Tickets', 'Vendido', 'Parte']) && dias.length === 7
+    h.tramos.titulo === 'Ventas por día' && JSON.stringify(h.tramos.columnas) === JSON.stringify(['Tickets/clientes', 'Vendido', 'Parte']) && dias.length === 7
     && /^Domingo, 1 nov\.?$/.test(dias[0].celdas[0]) && /^Sábado, 7 nov\.?$/.test(dias[6].celdas[0])
     && dias.every((f, i) => entero(f.celdas[1]) === diasEsperados[i].tickets && centavos(f.celdas[2]) === diasEsperados[i].centavos), JSON.stringify(dias.map((f) => f.celdas)));
   v.ok('los días suman el total, las partes dan 100.0 % y cada barra mide lo que su día frente al mejor día',
@@ -353,6 +353,17 @@ async function volverAPantalla(page) {
     h.personas.titulo === 'Ventas por persona' && JSON.stringify(h.personas.filas.map((f) => f.celdas)) === JSON.stringify([
       ...e.porPersona.map((g) => [g.clave, g.tickets.toLocaleString('en-CA'), dinero(g.centavos)]), ['Total', e.tickets.toLocaleString('en-CA'), dinero(e.total)],
     ]) && e.porPersona.length === 6, JSON.stringify(h.personas.filas.map((f) => f.celdas)));
+  // Cada ticket de venta es un cliente atendido: el conteo va rotulado así donde el reporte lo enseña, en la pantalla y en el papel.
+  const rotulos = await page.evaluate(() => ({
+    recuadro: document.getElementById('k-tickets').closest('.kpi').querySelector('.kpi__etiqueta').textContent.trim(),
+    valor: document.getElementById('k-tickets').textContent.trim(),
+    dias: document.getElementById('tabla-dias').tHead.rows[0].cells[2].textContent.trim(),
+  }));
+  v.ok('los tickets de venta del periodo van rotulados «Tickets/clientes»: en la pantalla (recuadro y tablas) y en el papel (por día, por persona y por caja)',
+    rotulos.recuadro === 'Tickets/clientes' && entero(rotulos.valor) === e.tickets && rotulos.dias === 'Tickets/clientes'
+    && pantalla.personas.columnas[3] === 'Tickets/clientes' && pantalla.cajas.columnas[2] === 'Tickets/clientes'
+    && h.personas.columnas[0] === 'Tickets/clientes' && h.cajas.columnas[1] === 'Tickets/clientes' && entero(h.tramos.filas.at(-1).celdas[1]) === e.tickets,
+    JSON.stringify({ rotulos, pantalla: [pantalla.personas.columnas, pantalla.cajas.columnas], hoja: [h.tramos.columnas, h.personas.columnas, h.cajas.columnas], total: h.tramos.filas.at(-1).celdas }));
   v.ok('«Correcciones»: líneas anuladas, tickets cancelados y devoluciones',
     h.correcciones.titulo === 'Correcciones' && JSON.stringify(h.correcciones.filas.map((f) => f.celdas)) === JSON.stringify([
       ['Líneas anuladas', String(e.anuladas), dinero(e.anuladasCentavos)], ['Tickets cancelados', String(e.canceladas), dinero(e.canceladasCentavos)], ['Devoluciones (con impuesto)', String(e.devoluciones), dinero(e.devueltoConImpuesto)],
@@ -513,7 +524,13 @@ async function volverAPantalla(page) {
     && mismasFilas(en.cajas, enPantallaIngles.cajas) && mismasFilas(en.productos, enPantallaIngles.productos) && mismasFilas(en.deptos, enPantallaIngles.deptos)
     && JSON.stringify(en.control.datos) === JSON.stringify(enPantallaIngles.control) && en.deptos.filas[0].celdas[0] === 'Meat',
     JSON.stringify([en.secciones, en.deptos.filas[0].celdas]));
-  const enEspanol = (await page.evaluate(() => document.querySelector('#contenido > .hoja-reporte .hoja-reporte__portada').textContent)).match(/Ventas|Formas de pago|Fuente|Impreso|Ten en cuenta|impuesto|Vendido|Parte|turno/g) ?? [];
+  const rotuloIngles = await page.evaluate(() => document.getElementById('k-tickets').closest('.kpi').querySelector('.kpi__etiqueta').textContent.trim());
+  v.ok('en inglés el conteo va rotulado «Tickets/customers», en la pantalla y en el papel',
+    rotuloIngles === 'Tickets/customers' && JSON.stringify(en.tramos.columnas) === JSON.stringify(['Tickets/customers', 'Sold', 'Share'])
+    && en.personas.columnas[0] === 'Tickets/customers' && en.cajas.columnas[1] === 'Tickets/customers'
+    && enPantallaIngles.personas.columnas[3] === 'Tickets/customers' && enPantallaIngles.cajas.columnas[2] === 'Tickets/customers',
+    JSON.stringify([rotuloIngles, en.tramos.columnas, en.personas.columnas, en.cajas.columnas, enPantallaIngles.personas.columnas, enPantallaIngles.cajas.columnas]));
+  const enEspanol = (await page.evaluate(() => document.querySelector('#contenido > .hoja-reporte .hoja-reporte__portada').textContent)).match(/Ventas|Formas de pago|Fuente|Impreso|Ten en cuenta|impuesto|Vendido|Parte|turno|clientes/g) ?? [];
   v.ok('en inglés no queda nada en español en la primera hoja', enEspanol.length === 0, enEspanol.join(','));
   const pdfIngles = await hojasDe(page, 'reporte-semana-en');
   const papelIngles = await medirEnPapel(page);

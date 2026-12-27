@@ -857,7 +857,7 @@ a.fila:active {
   display: block;
   overflow: hidden;
   color: var(--t-tinta-3);
-  font-size: 12.5px;
+  font-size: clamp(11px, 3.45vw, 12.5px); /* 12.5 px; en un teléfono de 320 px baja a 11 para que quepa entero «Tickets/customers» */
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
